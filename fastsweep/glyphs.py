@@ -41,6 +41,9 @@ ICONS = {
     "settings": ('<circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4'
                  'M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4"/><circle cx="10" cy="10" r="5.4"/>'),
     "plus": '<path d="M10 4v12M4 10h12"/>',
+    "window": '<rect x="3" y="4" width="14" height="12" rx="1.5"/><path d="M3 7.5h14"/>',
+    "folder": '<path d="M3 6a1 1 0 0 1 1-1h4l2 2h6a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',
+    "close": '<path d="M5 5l10 10M15 5L5 15"/>',
 }
 
 # Éclair très simple (une ligne brisée pleine) sur la grille 20 × 20 ; sert au logo du volet et à l'icône de l'application.

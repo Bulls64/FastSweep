@@ -14,14 +14,14 @@
   <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0067C0">
   <img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB">
   <img alt="PySide6" src="https://img.shields.io/badge/Qt-PySide6-41CD52">
-  <img alt="Version 1.0.9" src="https://img.shields.io/badge/version-1.0.9-8B7CFF">
+  <img alt="Version 1.1.0" src="https://img.shields.io/badge/version-1.1.0-8B7CFF">
 </p>
 
 ---
 
 ## English
 
-FastSweep lists the desktop programs and Microsoft Store apps installed on your PC, uninstalls one or several of them in a row, then helps you clean up what they leave behind. Every risky step is backed up, confirmed, or reversible.
+FastSweep lists the desktop programs and Microsoft Store apps installed on your PC, uninstalls one or several of them in a row, then helps you clean up what they leave behind. It can also close the applications open on your desktop in one click. Every risky step is backed up, confirmed, or reversible.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/apps-dark-en.png">
@@ -48,6 +48,13 @@ FastSweep lists the desktop programs and Microsoft Store apps installed on your 
 - **Automatic leftover scan**: right after an uninstall, or once for a whole queue, FastSweep looks for registry keys and files without asking first. Nothing is deleted until you check it and confirm.
 - A saved `.reg` file can be imported back from the sidebar.
 
+**Open applications** (from [CloseAllPython](https://github.com/Bulls64/CloseAllPython))
+- A dedicated page lists the windows you see in Alt+Tab, one row per application (icon, windows, memory, PID), with search and checkboxes.
+- Close the checked applications, or all of them. Closing is **forced and instant** by default (unsaved data is lost); a **graceful** mode in Settings asks each application to close so it can offer to save, then offers to force those still open after the delay you choose.
+- Windows stays usable: shell processes (Explorer, TextInputHost…) are never closed, and each process is checked against its creation time before acting, so a reused PID is never stopped.
+- **Close folders** closes every File Explorer window while the desktop and taskbar keep running; **Restart File Explorer** brings back a frozen taskbar. As administrator, FastSweep lets Windows restart it with your normal rights and never starts it itself.
+- Before an uninstall, FastSweep offers to close the programs still running from the app's folder, which often make uninstallers fail or leave locked files (can be turned off).
+
 **Restore points**
 - A dedicated page lists the system restore points, newest first, with search and checkboxes.
 - Delete the points you no longer need, or create a new one.
@@ -57,7 +64,7 @@ FastSweep lists the desktop programs and Microsoft Store apps installed on your 
 **Interface**
 - WinUI 3 style, light and dark themes, English and French.
 - Acrylic translucency on Windows 11 22H2 and later, with a **background opacity** slider in Settings (0% shows the most of what is behind, 100% makes backgrounds solid; text stays sharp). Older versions keep the same colors on opaque backgrounds.
-- A **Settings** page groups theme, language, background opacity, updates and the About section.
+- A **Settings** page groups theme, language, background opacity, closing options, updates and the About section.
 - A **What's new** window lists the latest GitHub release notes (date, compact, in the interface language). It opens once on the first start of a new version (can be turned off) and on demand from Settings; if that release is not installed yet, it offers the update.
 - **Updates from GitHub**: FastSweep checks the latest release at startup (can be turned off), or on demand from Settings; the Settings entry lights up when a new version is available. It shows what's new, downloads the executable for the PC's processor (x64 or ARM64), verifies it (size, SHA-256 checksum, file type and processor, GitHub address), swaps it in and restarts. The old version is put back if anything fails. An optional setting installs updates automatically, without asking.
 - Local history of every operation, which can be exported to JSON.
@@ -110,7 +117,7 @@ Run `build.bat` by double-clicking it or from a terminal. It checks Python, inst
 | `Ctrl+F` | Search |
 | `F5` | Refresh the current page |
 | `Space` | Check or uncheck the selected rows |
-| `Del` | Uninstall the checked apps, or delete the checked restore points |
+| `Del` | Uninstall the checked apps, close the checked open applications, or delete the checked restore points |
 
 ### Where FastSweep keeps its data
 
@@ -134,10 +141,11 @@ py -m unittest discover -s tests -v
 | `fastsweep/uninstall.py` | Uninstallers, UAC fallback, process tracking, restore point creation |
 | `fastsweep/cleanup.py` | Registry and file leftovers, backups, Recycle Bin |
 | `fastsweep/restore_points.py` | Listing and deleting restore points, protection of the newest |
+| `fastsweep/processes.py`, `winproc.py` | Open windows and applications, forced or graceful closing, File Explorer (Win32 via ctypes) |
 | `fastsweep/updater.py`, `update_ui.py` | Update from GitHub releases: lookup, verified download, executable swap; update window |
 | `fastsweep/about.py` | About section of Settings |
 | `fastsweep/settings_page.py` | Settings page |
-| `fastsweep/window.py`, `restore_page.py`, `dialogs.py` | Interface |
+| `fastsweep/window.py`, `open_apps_page.py`, `restore_page.py`, `dialogs.py` | Interface |
 | `fastsweep/widgets.py`, `theme.py`, `glyphs.py`, `backdrop.py` | WinUI components, themes, icons, Acrylic |
 | `fastsweep/i18n.py` | English and French texts |
 | `tests/` | Unit and interface tests |
@@ -150,7 +158,7 @@ FastSweep is released under the [MIT License](LICENSE).
 
 ## Français
 
-FastSweep liste les programmes classiques et les applications Microsoft Store installés sur votre PC, en désinstalle un ou plusieurs à la suite, puis vous aide à nettoyer ce qu'ils laissent derrière eux. Chaque étape risquée est sauvegardée, confirmée ou réversible.
+FastSweep liste les programmes classiques et les applications Microsoft Store installés sur votre PC, en désinstalle un ou plusieurs à la suite, puis vous aide à nettoyer ce qu'ils laissent derrière eux. Il peut aussi fermer en un clic les applications ouvertes sur votre bureau. Chaque étape risquée est sauvegardée, confirmée ou réversible.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/apps-dark-fr.png">
@@ -177,6 +185,13 @@ FastSweep liste les programmes classiques et les applications Microsoft Store in
 - **Analyse automatique des résidus** : juste après une désinstallation, ou une seule fois pour toute une file, FastSweep cherche les clés de registre et les fichiers sans poser de question. Rien n'est supprimé tant que vous ne l'avez pas coché et confirmé.
 - Un fichier `.reg` sauvegardé peut être réimporté depuis le volet latéral.
 
+**Applications ouvertes** (reprises de [CloseAllPython](https://github.com/Bulls64/CloseAllPython))
+- Une page dédiée liste les fenêtres visibles dans Alt+Tab, une ligne par application (icône, fenêtres, mémoire, PID), avec recherche et cases à cocher.
+- Fermez les applications cochées, ou toutes. La fermeture est **forcée et instantanée** par défaut (les données non enregistrées sont perdues) ; un mode **doux**, dans les Réglages, demande à chaque application de se fermer pour qu'elle puisse proposer d'enregistrer, puis propose de forcer celles encore ouvertes après le délai choisi.
+- Windows reste utilisable : les processus du shell (Explorateur, TextInputHost…) ne sont jamais fermés, et chaque processus est vérifié par son heure de création avant d'agir, pour ne jamais arrêter un PID réutilisé.
+- **Fermer les dossiers** ferme toutes les fenêtres de l'Explorateur sans toucher au bureau ni à la barre des tâches ; **Redémarrer l'Explorateur** fait revenir une barre des tâches figée. En administrateur, FastSweep laisse Windows le relancer avec vos droits normaux et ne le lance jamais lui-même.
+- Avant une désinstallation, FastSweep propose de fermer les programmes qui tournent encore depuis le dossier de l'application ; ils font souvent échouer les désinstalleurs ou laissent des fichiers verrouillés (désactivable).
+
 **Points de restauration**
 - Une page dédiée liste les points de restauration du système, du plus récent au plus ancien, avec recherche et cases à cocher.
 - Supprimez les points dont vous n'avez plus besoin, ou créez-en un nouveau.
@@ -186,7 +201,7 @@ FastSweep liste les programmes classiques et les applications Microsoft Store in
 **Interface**
 - Style WinUI 3, thèmes clair et sombre, français et anglais.
 - Transparence Acrylic sous Windows 11 22H2 et plus récent, avec un curseur **d'opacité des fonds** dans les Réglages (0 % laisse le plus voir l'arrière-plan, 100 % rend les fonds pleins ; le texte reste net). Les versions plus anciennes gardent les mêmes couleurs sur des fonds opaques.
-- Une page **Réglages** regroupe le thème, la langue, l'opacité des fonds, les mises à jour et la section « À propos ».
+- Une page **Réglages** regroupe le thème, la langue, l'opacité des fonds, les options de fermeture, les mises à jour et la section « À propos ».
 - Une fenêtre **Nouveautés** liste les notes de la dernière release GitHub (date, rendu compact, langue de l'interface). Elle s'ouvre une fois au premier démarrage d'une nouvelle version (désactivable) et à la demande depuis les Réglages ; si cette release n'est pas encore installée, elle propose la mise à jour.
 - **Mises à jour depuis GitHub** : FastSweep cherche la dernière release au démarrage (désactivable) ou à la demande depuis les Réglages ; l'entrée « Réglages » s'allume quand une nouvelle version est disponible. Il affiche les nouveautés, télécharge l'exécutable adapté au processeur du PC (x64 ou ARM64), le vérifie (taille, somme SHA-256, type de fichier et processeur, adresse GitHub), le remplace et se relance. L'ancienne version est remise en place si quelque chose échoue. Un réglage facultatif installe les mises à jour automatiquement, sans rien demander.
 - Historique local de toutes les opérations, exportable en JSON.
@@ -239,7 +254,7 @@ Lancez `build.bat`, par double-clic ou dans un terminal. Il vérifie Python, ins
 | `Ctrl+F` | Rechercher |
 | `F5` | Actualiser la page affichée |
 | `Espace` | Cocher ou décocher les lignes sélectionnées |
-| `Suppr` | Désinstaller les applications cochées, ou supprimer les points de restauration cochés |
+| `Suppr` | Désinstaller les applications cochées, fermer les applications ouvertes cochées, ou supprimer les points de restauration cochés |
 
 ### Où FastSweep range ses données
 
@@ -263,10 +278,11 @@ py -m unittest discover -s tests -v
 | `fastsweep/uninstall.py` | Désinstalleurs, repli UAC, suivi des processus, création des points de restauration |
 | `fastsweep/cleanup.py` | Résidus du registre et des fichiers, sauvegardes, Corbeille |
 | `fastsweep/restore_points.py` | Lecture et suppression des points de restauration, protection du plus récent |
+| `fastsweep/processes.py`, `winproc.py` | Fenêtres et applications ouvertes, fermeture forcée ou douce, Explorateur (Win32 via ctypes) |
 | `fastsweep/updater.py`, `update_ui.py` | Mise à jour depuis les releases GitHub : recherche, téléchargement vérifié, remplacement de l'exécutable ; fenêtre de mise à jour |
 | `fastsweep/about.py` | Section « À propos » des Réglages |
 | `fastsweep/settings_page.py` | Page Réglages |
-| `fastsweep/window.py`, `restore_page.py`, `dialogs.py` | Interface |
+| `fastsweep/window.py`, `open_apps_page.py`, `restore_page.py`, `dialogs.py` | Interface |
 | `fastsweep/widgets.py`, `theme.py`, `glyphs.py`, `backdrop.py` | Composants WinUI, thèmes, icônes, Acrylic |
 | `fastsweep/i18n.py` | Textes français et anglais |
 | `tests/` | Tests unitaires et d'interface |

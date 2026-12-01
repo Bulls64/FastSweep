@@ -49,6 +49,16 @@ from .i18n import APP_NAME, STRINGS
 from .icons import application_icon
 from .inventory import display_icon_path, format_date, format_size, read_classic_apps, read_store_apps
 from .models import AppEntry, FileCandidate, RegistryCandidate
+from . import processes
+from .open_apps_page import (
+    SETTING_CLOSE_BEFORE_UNINSTALL,
+    SETTING_CLOSE_MODE,
+    SETTING_CLOSE_TIMEOUT,
+    OpenAppsPage,
+    bulleted,
+    close_setting,
+    error_text,
+)
 from .restore_page import RestorePointsPage
 from .system import is_admin, is_windows, relaunch_as_admin
 from .settings_page import SETTING_OPACITY, SettingsPage
@@ -156,7 +166,7 @@ class MainWindow(QMainWindow):
         self.dark = self.settings.value("dark", True, type=bool)
         set_background_opacity(self.settings.value(SETTING_OPACITY, DEFAULT_OPACITY, type=int))
         self.mode = "classic"  # liste d'applications affichée / application list shown
-        self.active_page = "apps"  # « apps », « restore » ou « settings » / "apps", "restore" or "settings"
+        self.active_page = "apps"  # « apps », « open », « restore » ou « settings » / "apps", "open", "restore" or "settings"
         self.sidebar_collapsed = False
         self.selected: AppEntry | None = None
         self.classic_apps: list[AppEntry] = []
@@ -229,6 +239,9 @@ class MainWindow(QMainWindow):
         self.system_label = QLabel()
         self.system_label.setObjectName("sectionLabel")
         side.addWidget(self.system_label)
+        self.open_nav = NavButton()  # repris de CloseAllPython / taken from CloseAllPython
+        self.open_nav.clicked.connect(lambda: self.switch_mode("open"))
+        side.addWidget(self.open_nav)
         self.restore_nav = NavButton()
         self.restore_nav.clicked.connect(lambda: self.switch_mode("restore"))
         side.addWidget(self.restore_nav)
@@ -294,14 +307,16 @@ class MainWindow(QMainWindow):
             top.addWidget(button, 0, Qt.AlignmentFlag.AlignTop)
         main_layout.addLayout(top)
 
-        # Deux pages sous la barre du haut : la liste d'applications et les points de restauration.
-        # Two pages under the top bar: the application list and the restore points.
+        # Pages sous la barre du haut : liste d'applications, applications ouvertes, points de restauration, réglages.
+        # Pages under the top bar: application list, open applications, restore points, settings.
         self.pages = QStackedWidget()
         self.apps_page = QWidget()
         apps_layout = QVBoxLayout(self.apps_page)
         apps_layout.setContentsMargins(0, 0, 0, 0)
         apps_layout.setSpacing(16)
         self.pages.addWidget(self.apps_page)
+        self.open_page = OpenAppsPage(self)
+        self.pages.addWidget(self.open_page)
         self.restore_page = RestorePointsPage(self)
         self.pages.addWidget(self.restore_page)
         self.settings_page = SettingsPage(self)
@@ -392,6 +407,7 @@ class MainWindow(QMainWindow):
         self.classic_nav.setText(self.t("classic"))
         self.store_nav.setText(self.t("store"))
         self.system_label.setText(self.t("system_section"))
+        self.open_nav.setText(self.t("open_apps"))
         self.restore_nav.setText(self.t("restore_points"))
         self.settings_nav.setText(self.t("settings"))
         self.refresh_update_button()
@@ -400,6 +416,9 @@ class MainWindow(QMainWindow):
         if self.restore_active:
             self.page_title.setText(self.t("restore_points"))
             self.page_hint.setText(self.t("restore_points_hint"))
+        elif self.active_page == "open":
+            self.page_title.setText(self.t("open_apps"))
+            self.page_hint.setText(self.t("open_apps_hint"))
         elif self.active_page == "settings":
             self.page_title.setText(self.t("settings"))
             self.page_hint.setText(self.t("settings_hint"))
@@ -434,6 +453,7 @@ class MainWindow(QMainWindow):
                             (self.history_btn, "history"), (self.publisher_filter, "filter_publisher")):
             widget.setAccessibleName(self.t(key))
         self.update_check_ui()  # compteur et libellé du bouton / counter and button label
+        self.open_page.update_copy()
         self.restore_page.update_copy()
         self.settings_page.update_copy()
 
@@ -448,8 +468,8 @@ class MainWindow(QMainWindow):
         Stroke icons in the current theme's colors.
         """
         c = colors(self.dark)
-        for button, name in ((self.classic_nav, "apps"), (self.store_nav, "store"), (self.restore_nav, "timeline"),
-                             (self.settings_nav, "settings")):
+        for button, name in ((self.classic_nav, "apps"), (self.store_nav, "store"), (self.open_nav, "window"),
+                             (self.restore_nav, "timeline"), (self.settings_nav, "settings")):
             button.setIcon(glyph_icon(name, c["text"], c["accent"]))  # accent quand la page est active / accent when active
             button.set_accent(QColor(c["accent"]))
         for button, name in ((self.restore_backup_btn, "undo"), (self.history_btn, "history"),
@@ -463,6 +483,7 @@ class MainWindow(QMainWindow):
         self.table.set_theme(self.dark)
         self.settings_page.set_theme(self.dark)
         self.restore_page.set_theme(self.dark)
+        self.open_page.set_theme(self.dark)
 
     def apply_theme(self) -> None:
         self.setStyleSheet(theme_stylesheet(self.dark, self._translucent))
@@ -547,19 +568,19 @@ class MainWindow(QMainWindow):
         return background_opacity()
 
     def switch_mode(self, mode: str) -> None:
-        """Ouvre une page : « classic » ou « store » (liste d'applications), « restore » ou « settings ».
+        """Ouvre une page : « classic » ou « store » (liste d'applications), « open », « restore » ou « settings ».
 
-        Opens a page: "classic" or "store" (application list), "restore" or "settings".
+        Opens a page: "classic" or "store" (application list), "open", "restore" or "settings".
         """
-        page = mode if mode in ("restore", "settings") else "apps"
-        for button, name in ((self.classic_nav, "classic"), (self.store_nav, "store"),
+        page = mode if mode in ("open", "restore", "settings") else "apps"
+        for button, name in ((self.classic_nav, "classic"), (self.store_nav, "store"), (self.open_nav, "open"),
                              (self.restore_nav, "restore"), (self.settings_nav, "settings")):
             button.setChecked(mode == name)
         list_changed = page == "apps" and self.mode != mode
         if page == self.active_page and not list_changed:
             return
         self.active_page = page
-        self.pages.setCurrentWidget({"apps": self.apps_page, "restore": self.restore_page,
+        self.pages.setCurrentWidget({"apps": self.apps_page, "open": self.open_page, "restore": self.restore_page,
                                      "settings": self.settings_page}[page])
         if list_changed:
             self.mode = mode
@@ -569,11 +590,13 @@ class MainWindow(QMainWindow):
         self.update_copy()
         if page == "restore":
             self.restore_page.ensure_loaded()
+        elif page == "open":
+            self.open_page.load()  # les fenêtres changent sans cesse : relues à chaque ouverture / windows keep changing
 
     def focus_search(self) -> None:
         if self.active_page == "settings":
             return
-        search = self.restore_page.search if self.restore_active else self.search
+        search = {"restore": self.restore_page.search, "open": self.open_page.search}.get(self.active_page, self.search)
         search.setFocus()
         search.selectAll()
 
@@ -581,15 +604,22 @@ class MainWindow(QMainWindow):
         """F5 : actualise la page affichée. / F5: refreshes the page on screen."""
         if self.restore_active:
             self.restore_page.load()
+        elif self.active_page == "open":
+            self.open_page.load()
         elif self.active_page == "settings":
             return
         else:
             self.load_apps()
 
     def delete_current(self) -> None:
-        """Suppr : désinstalle les applications ou supprime les points cochés. / Del: uninstalls apps or deletes checked points."""
+        """Suppr : désinstalle les applications, ferme les applications ouvertes ou supprime les points cochés.
+
+        Del: uninstalls apps, closes open applications or deletes checked points.
+        """
         if self.restore_active:
             self.restore_page.delete_checked()
+        elif self.active_page == "open":
+            self.open_page.close_checked()
         elif self.active_page == "settings":
             return
         else:
@@ -640,6 +670,7 @@ class MainWindow(QMainWindow):
         self.publisher_filter.setEnabled(not busy)
         self.update_action_buttons()
         self.restore_page.set_busy(busy)
+        self.open_page.set_busy(busy)
         if busy:
             self.status_label.setText(self.t("busy"))
 
@@ -845,6 +876,9 @@ class MainWindow(QMainWindow):
             prompt += f"\n… (+{len(apps) - 12})"
         if not self.confirm_uninstall(apps, prompt):
             return
+        self.close_running_then(apps, lambda: self.run_queue(apps))
+
+    def run_queue(self, apps: list[AppEntry]) -> None:
         dialog = UninstallQueueDialog(self, apps, self.restore_check.isChecked(), self.dark, self.lang,
                                       self.silent_check.isChecked())
         dialog.start_queue()
@@ -888,6 +922,9 @@ class MainWindow(QMainWindow):
         prompt = self.t("store_confirm" if app.source == "store" else "confirm").format(name=app.name)
         if not self.confirm_uninstall([app], prompt):
             return
+        self.close_running_then([app], lambda: self.start_uninstall(app))
+
+    def start_uninstall(self, app: AppEntry) -> None:
         make_restore, silent = self.restore_check.isChecked(), self.silent_check.isChecked()
         self.status_label.setText(self.t("uninstall_started"))
         self.run_background(
@@ -895,6 +932,61 @@ class MainWindow(QMainWindow):
             lambda result: self.uninstall_finished(app, result),
             lambda error: self.uninstall_failed(app, error),
         )
+
+    @staticmethod
+    def install_folders(apps: list[AppEntry]) -> list[str]:
+        """Dossiers d'installation connus des applications (``processes_in_folder`` écarte ceux trop larges).
+
+        Known install folders of the applications (``processes_in_folder`` drops those that are too broad).
+        """
+        return [folder for app in apps for folder in (app.location, app.install_location) if folder]
+
+    def close_running_then(self, apps: list[AppEntry], proceed) -> None:
+        """Avant de désinstaller : propose de fermer les programmes qui tournent depuis le dossier des applications.
+
+        Before uninstalling: offers to close the programs running from the applications' folder.
+        Un programme encore ouvert fait souvent échouer le désinstalleur ou laisse des fichiers verrouillés. La
+        fermeture suit le mode des réglages (douce : les survivants sont forcés après le délai), puis ``proceed()``.
+        A program still open often makes the uninstaller fail or leaves locked files. Closing follows the mode set in
+        the settings (graceful: survivors are forced after the delay), then ``proceed()``.
+        """
+        targets = []
+        if is_windows() and close_setting(self.settings, SETTING_CLOSE_BEFORE_UNINSTALL):
+            try:
+                targets = processes.processes_in_folder(self.install_folders(apps))
+            except (AttributeError, OSError):  # lecture impossible : on désinstalle comme avant / unreadable: uninstall as before
+                targets = []
+        if not targets:
+            proceed()
+            return
+        box = QMessageBox(QMessageBox.Icon.Warning, self.t("running_title"),
+                          self.t("running_prompt").format(list=bulleted([target.app_name for target in targets])),
+                          QMessageBox.StandardButton.NoButton, self)
+        close_button = box.addButton(self.t("running_close"), QMessageBox.ButtonRole.AcceptRole)
+        continue_button = box.addButton(self.t("running_continue"), QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(close_button)
+        box.exec()
+        if box.clickedButton() is continue_button:
+            proceed()
+            return
+        if box.clickedButton() is not close_button:
+            return
+        if close_setting(self.settings, SETTING_CLOSE_MODE) == "force":
+            task = lambda: processes.force_processes(targets)  # noqa: E731
+        else:
+            timeout = close_setting(self.settings, SETTING_CLOSE_TIMEOUT)
+            task = lambda: processes.close_processes(targets, timeout, force=True)  # noqa: E731
+
+        def closed(results: list[processes.Result]) -> None:
+            failed = [r for r in results if r.status == processes.FAILED]
+            if failed:
+                QMessageBox.warning(self, self.t("running_title"), self.t("running_failed").format(list=bulleted(
+                    [f"{r.target.app_name} : {error_text(self.t, r.error_key, r.detail)}" for r in failed])))
+            proceed()
+
+        self.status_label.setText(self.t("oa_closing"))
+        self.run_background(task, closed)
 
     def uninstall_finished(self, app: AppEntry, result: dict) -> None:
         status = uninstall_status(result["exit_code"])

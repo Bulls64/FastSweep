@@ -1,0 +1,368 @@
+"""Tests de la logique « Applications ouvertes » (reprise de CloseAllPython) avec un faux Windows.
+
+Tests of the "Open applications" logic (taken from CloseAllPython) with a fake Windows.
+"""
+import os
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fastsweep import processes  # noqa: E402
+from fake_windows import FakeSystem  # noqa: E402
+
+ME = os.getpid()
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+def make_system():
+    system = FakeSystem()
+    system.add_process(ME, r"C:\Tools\FastSweep.exe", ppid=50)
+    system.add_process(50, r"C:\Windows\System32\cmd.exe", ppid=10)
+    system.add_process(10, r"C:\Windows\explorer.exe")
+    system.add_process(100, r"C:\Windows\notepad.exe", created=111, memory=4_000_000)
+    system.add_process(200, r"C:\Apps\editor.exe", created=222, exits_on_close=False)
+    system.add_process(300, r"C:\Windows\System32\ApplicationFrameHost.exe", created=333)
+    system.add_process(400, r"C:\Program Files\WindowsApps\Calc\Calculator.exe", created=444)
+    system.add_process(500, r"C:\Windows\SystemApps\TextInputHost.exe", created=555)
+    system.add_window(1, 10, "Program Manager")
+    system.add_window(2, 100, "notes.txt - Notepad")
+    system.add_window(3, 100, "todo.txt - Notepad")
+    system.add_window(4, 200, "Editor")
+    system.add_window(5, 300, "Calculator")
+    system.add_window(6, ME, "FastSweep")
+    system.add_window(7, 50, "Command Prompt")
+    system.add_window(8, 100, "hidden helper", task=False)
+    system.add_window(9, 100, "   ")
+    system.add_window(10, 500, "Microsoft Text Input Application")
+    system.uwp[5] = 400
+    system.descriptions[r"C:\Windows\notepad.exe"] = "Bloc-notes"
+    return system
+
+
+class FakeWindowsTestCase(unittest.TestCase):
+    def setUp(self):
+        self.system = make_system()
+        patcher = patch.object(processes, "api", self.system.module())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.clock = FakeClock()
+
+    def reinstall(self, system):
+        self.system = system
+        patcher = patch.object(processes, "api", system.module())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+
+class DiscoveryTests(FakeWindowsTestCase):
+    def test_lists_task_windows_only_and_resolves_uwp(self):
+        windows = processes.list_windows(frozenset({ME}))
+        titles = {w.title for w in windows}
+        self.assertNotIn("hidden helper", titles)
+        self.assertNotIn("FastSweep", titles)
+        self.assertNotIn("", titles)
+        calc = next(w for w in windows if w.title == "Calculator")
+        self.assertEqual((calc.pid, calc.hwnd_pid, calc.app_name), (400, 300, "Calculator"))
+        self.assertFalse(calc.protected)
+
+    def test_explorer_is_listed_but_protected(self):
+        explorer = next(w for w in processes.list_windows() if w.title == "Program Manager")
+        self.assertTrue(explorer.protected)
+
+    def test_own_process_is_excluded_but_not_an_unrelated_parent(self):
+        self.assertEqual(processes.own_pids(), frozenset({ME}))
+
+    def test_pyinstaller_launcher_is_excluded_too(self):
+        self.system.processes[ME]["ppid"] = 60
+        self.system.add_process(60, r"C:\Tools\FastSweep.exe")
+        self.assertEqual(processes.own_pids(), frozenset({ME, 60}))
+
+    def test_group_targets_one_per_process(self):
+        targets = processes.group_targets([w for w in processes.list_windows() if "Notepad" in w.title])
+        self.assertEqual(len(targets), 1)
+        self.assertEqual(sorted(targets[0].titles), ["notes.txt - Notepad", "todo.txt - Notepad"])
+        self.assertEqual(sorted(targets[0].hwnds), [2, 3])
+
+    def test_open_applications_leaves_out_windows_and_fastsweep(self):
+        apps, protected = processes.open_applications()
+        names = [t.display_name for t in apps]
+        self.assertEqual(names, ["Calculator", "cmd", "editor", "Bloc-notes"])  # triés par exécutable / sorted by exe
+        self.assertEqual(protected, 2)  # Explorateur et TextInputHost / Explorer and TextInputHost
+        notepad = next(t for t in apps if t.pid == 100)
+        self.assertEqual((notepad.memory, notepad.app_name), (4_000_000, "notepad"))
+        self.assertEqual(next(t for t in apps if t.pid == 200).memory, None)
+
+    def test_display_name_falls_back_to_the_pid(self):
+        self.assertEqual(processes.Target(7, 1, None).display_name, "PID 7")
+
+    def test_processes_of_an_install_folder(self):
+        self.system.add_process(600, r"C:\Program Files\Acme\acme.exe", created=600)
+        self.system.add_process(601, r"C:\Program Files\Acme\bin\helper.exe", created=601)
+        self.system.add_process(602, r"C:\Program Files\AcmeOther\other.exe", created=602)  # pas dans le dossier / not inside
+        self.system.add_process(603, r"C:\Program Files\Acme\locked.exe", created=603, deny=True)  # illisible / unreadable
+        found = processes.processes_in_folder([r"C:\Program Files\Acme\\"])
+        self.assertEqual([t.pid for t in found], [600, 601])
+        self.assertEqual(processes.processes_in_folder(["C:\\", "", r"C:"]), [])  # trop large / too broad
+        self.assertEqual([t.pid for t in processes.processes_in_folder([r"c:\program files\acme"])], [600, 601])
+
+    def test_install_folder_never_offers_windows_or_fastsweep(self):
+        pids = {t.pid for t in processes.processes_in_folder([r"C:\Windows"])}
+        self.assertNotIn(10, pids)  # explorer.exe protégé / protected
+        self.assertIn(100, pids)
+        self.assertEqual(processes.processes_in_folder([r"C:\Tools"]), [])  # FastSweep lui-même / itself
+
+
+class ShutdownTests(FakeWindowsTestCase):
+    def setUp(self):
+        super().setUp()
+        self.windows = processes.list_windows(frozenset({ME}))
+
+    def targets(self, text):
+        return processes.group_targets([w for w in self.windows if text.casefold() in w.title.casefold()])
+
+    def close(self, targets, force=False, timeout=5):
+        return processes.close_processes(targets, timeout, force=force, sleep=self.clock.sleep, clock=self.clock)
+
+    def test_force_is_immediate_with_a_nonzero_exit_code(self):
+        [result] = processes.force_processes(self.targets("notepad"))
+        self.assertEqual(result.status, processes.FORCED)
+        self.assertEqual(self.system.terminated, [(100, 1)])
+        self.assertEqual(self.system.posted, [])  # aucun WM_CLOSE : pas d'attente / no WM_CLOSE: no waiting
+
+    def test_graceful_close_posts_wm_close_to_every_window(self):
+        [result] = self.close(self.targets("notepad"))
+        self.assertEqual(result.status, processes.CLOSED)
+        self.assertEqual(sorted(self.system.posted), [2, 3])
+        self.assertEqual(self.system.terminated, [])
+
+    def test_survivor_is_reported_not_killed_without_force(self):
+        [result] = self.close(self.targets("editor"))
+        self.assertEqual(result.status, processes.STILL_RUNNING)
+        self.assertEqual(self.system.terminated, [])
+        self.assertGreaterEqual(self.clock.now, 5)
+
+    def test_survivor_is_force_stopped_with_force(self):
+        [result] = self.close(self.targets("editor"), force=True)
+        self.assertEqual(result.status, processes.FORCED)
+        self.assertEqual(self.system.terminated, [(200, 1)])
+
+    def test_uwp_app_closes_through_its_frame_without_touching_frame_host(self):
+        [result] = self.close(self.targets("calculator"))
+        self.assertEqual(result.status, processes.CLOSED)
+        self.assertEqual(self.system.posted, [5])
+        self.assertTrue(self.system.processes[300]["alive"])
+
+    def test_protected_process_is_never_touched(self):
+        for action in (lambda t: self.close(t, force=True), processes.force_processes):
+            [result] = action(self.targets("program manager"))
+            self.assertEqual(result.status, processes.PROTECTED)
+        self.assertEqual((self.system.posted, self.system.terminated), ([], []))
+
+    def test_pid_reuse_is_detected(self):
+        targets = self.targets("editor")
+        self.system.processes[200]["created"] = 999  # le PID 200 appartient à un autre processus / PID reused
+        for action in (lambda t: self.close(t, force=True), processes.force_processes):
+            [result] = action(targets)
+            self.assertEqual((result.status, result.error_key), (processes.FAILED, "process_changed"))
+        self.assertEqual(self.system.terminated, [])
+
+    def test_already_exited_counts_as_closed(self):
+        targets = self.targets("editor")
+        self.system.processes[200]["alive"] = False
+        self.assertEqual(processes.force_processes(targets)[0].status, processes.CLOSED)
+
+    def test_access_denied_is_reported(self):
+        targets = self.targets("editor")
+        self.system.processes[200]["deny"] = True
+        [result] = processes.force_processes(targets)
+        self.assertEqual((result.status, result.error_key), (processes.FAILED, "access_denied"))
+
+    def test_unverifiable_process_is_refused(self):
+        [result] = processes.force_processes([processes.Target(200, 0, r"C:\Apps\editor.exe", ["Editor"])])
+        self.assertEqual((result.status, result.error_key), (processes.FAILED, "access_denied"))
+        self.assertEqual(self.system.terminated, [])
+
+    def test_results_are_reported_live(self):
+        seen = []
+        processes.close_processes(self.targets("notepad") + self.targets("editor"), 2, on_result=seen.append,
+                                  sleep=self.clock.sleep, clock=self.clock)
+        self.assertEqual([r.status for r in seen], [processes.CLOSED, processes.STILL_RUNNING])
+        self.assertEqual(seen[0].elapsed, 0)
+        self.assertGreaterEqual(seen[1].elapsed, 2)
+
+    def test_force_terminates_everything_before_waiting(self):
+        targets = self.targets("notepad") + self.targets("editor")
+        self.system.calls.clear()
+        results = processes.force_processes(targets)
+        self.assertEqual([r.status for r in results], [processes.FORCED, processes.FORCED])
+        calls = self.system.calls
+        first_wait = calls.index(("wait", targets[0].pid), calls.index(("terminate", targets[0].pid)) + 1)
+        self.assertLess(calls.index(("terminate", targets[1].pid)), first_wait, calls)
+
+    def test_summarize(self):
+        counts = processes.summarize(self.close(self.targets("notepad") + self.targets("editor")))
+        self.assertEqual((counts[processes.CLOSED], counts[processes.STILL_RUNNING]), (1, 1))
+
+
+class ExplorerWindowTests(FakeWindowsTestCase):
+    def setUp(self):
+        super().setUp()
+        self.system.processes[10]["exits_on_close"] = False  # fermer une fenêtre de dossier ne quitte pas explorer.exe
+        self.system.add_window(21, 10, "Documents", cls="CabinetWClass")
+        self.system.add_window(22, 10, "Downloads", cls="CabinetWClass")
+        self.system.add_window(23, 10, "Taskbar", cls="Shell_TrayWnd")
+        self.system.add_window(24, 10, "Hidden", cls="CabinetWClass", visible=False)
+        self.system.add_window(25, 100, "Impostor", cls="CabinetWClass")  # pas explorer.exe / not explorer.exe
+
+    def test_only_file_explorer_folder_windows_are_closed(self):
+        self.assertEqual(processes.close_explorer_windows(), 2)
+        self.assertEqual(sorted(self.system.posted), [21, 22])
+        self.assertEqual(self.system.terminated, [])
+        self.assertTrue(self.system.processes[10]["alive"])
+
+    def test_nothing_to_close(self):
+        self.system.windows = [w for w in self.system.windows if w["cls"] != "CabinetWClass"]
+        self.assertEqual(processes.close_explorer_windows(), 0)
+
+
+def explorer_system():
+    system = FakeSystem()
+    system.add_process(10, r"C:\Windows\explorer.exe", created=100)  # le shell / the shell
+    system.add_process(11, r"C:\Windows\explorer.exe", created=110)  # fenêtres de dossiers séparées / separate folder windows
+    system.add_process(12, r"C:\Windows\explorer.exe", created=120, session=2)  # shell d'un autre utilisateur / another user's
+    system.add_process(20, r"C:\Windows\notepad.exe", created=200)
+    return system
+
+
+class RestartExplorerTests(FakeWindowsTestCase):
+    def setUp(self):
+        super().setUp()
+        self.reinstall(explorer_system())
+
+    def alive(self, pid):
+        return self.system.processes[pid]["alive"]
+
+    def test_windows_restarts_the_shell(self):
+        def sleep(seconds):
+            self.clock.sleep(seconds)
+            if self.clock.now >= 1 and 30 not in self.system.processes:
+                self.system.add_process(30, r"C:\Windows\explorer.exe", created=300)  # winlogon
+
+        self.assertEqual(processes.restart_explorer(sleep=sleep, clock=self.clock), "restarted")
+        self.assertEqual(sorted(pid for pid, _ in self.system.terminated), [10, 11])
+        self.assertTrue(all(code == 1 for _, code in self.system.terminated))  # sortie « inattendue » / "unexpected" exit
+        self.assertTrue(self.alive(12) and self.alive(20))
+        self.assertNotIn(("start_explorer", None), self.system.calls)
+
+    def test_started_when_windows_does_not(self):
+        self.assertEqual(processes.restart_explorer(sleep=self.clock.sleep, clock=self.clock), "started")
+        self.assertIn(("start_explorer", None), self.system.calls)
+        self.assertGreaterEqual(self.clock.now, processes.EXPLORER_RESTART_WAIT)
+
+    def test_no_shell_running_starts_it(self):
+        for pid in (10, 11):
+            self.system.processes[pid]["alive"] = False
+        self.assertEqual(processes.restart_explorer(wait=0, sleep=self.clock.sleep, clock=self.clock), "started")
+
+    def test_access_denied(self):
+        for pid in (10, 11):
+            self.system.processes[pid]["deny"] = True
+        # Refus de lecture : ces processus ne sont même pas vus ; rien n'est arrêté, Windows… / Unreadable: not even seen.
+        self.assertEqual(processes.restart_explorer(wait=0, sleep=self.clock.sleep, clock=self.clock), "started")
+        self.assertEqual(self.system.terminated, [])
+
+    def test_one_stopped_is_enough(self):
+        self.system.processes[11]["deny"] = True
+        self.assertEqual(processes.restart_explorer(wait=0, sleep=self.clock.sleep, clock=self.clock), "started")
+        self.assertEqual([pid for pid, _ in self.system.terminated], [10])
+
+    def test_terminate_refused_is_reported(self):
+        module = self.system.module()
+
+        def refuse(handle, exit_code=1):
+            error = OSError(5, "denied")
+            error.winerror = 5
+            raise error
+
+        module.terminate = refuse
+        with patch.object(processes, "api", module):
+            with self.assertRaises(processes.ProcessError) as caught:
+                processes.restart_explorer(sleep=self.clock.sleep, clock=self.clock)
+        self.assertEqual(caught.exception.key, "access_denied")
+        self.assertNotIn(("start_explorer", None), self.system.calls)
+
+    def test_never_started_when_elevated(self):
+        self.system.admin = True
+        with self.assertRaises(processes.ProcessError) as caught:
+            processes.restart_explorer(sleep=self.clock.sleep, clock=self.clock)
+        self.assertEqual(caught.exception.key, "explorer_not_restarted")
+        self.assertNotIn(("start_explorer", None), self.system.calls)
+        self.assertGreaterEqual(self.clock.now, processes.EXPLORER_RESTART_WAIT_ELEVATED)
+
+    def test_elevated_windows_restart_is_still_fine(self):
+        self.system.admin = True
+
+        def sleep(seconds):
+            self.clock.sleep(seconds)
+            if self.clock.now >= 12 and 30 not in self.system.processes:
+                self.system.add_process(30, r"C:\Windows\explorer.exe", created=300)
+
+        self.assertEqual(processes.restart_explorer(sleep=sleep, clock=self.clock), "restarted")
+
+
+@unittest.skipUnless(sys.platform == "win32", "Win32 réel : Windows uniquement / real Win32: Windows only")
+class RealWindowsTests(unittest.TestCase):
+    """Appels ctypes réels (x64 et ARM64 dans la CI) : rien n'est fermé, seulement lu.
+
+    Real ctypes calls (x64 and ARM64 in CI): nothing is closed, only read.
+    """
+
+    def test_process_reading(self):
+        from fastsweep import winproc
+        me = os.getpid()
+        self.assertIn(me, winproc.process_table())
+        path, created = winproc.process_info(me)
+        self.assertEqual(os.path.normcase(path), os.path.normcase(sys.executable))
+        self.assertGreater(created, 0)
+        self.assertIsInstance(winproc.session_of(me), int)
+        self.assertEqual(winproc.current_session(), winproc.session_of(me))
+        self.assertIsInstance(winproc.file_description(sys.executable), str)
+        self.assertGreater(winproc.private_memory(me) or 0, 0)
+        self.assertEqual(winproc.process_info(0x7FFFFFF0), (None, 0))  # PID inexistant / no such PID
+        handle = winproc.open_process(me, winproc.PROCESS_QUERY_LIMITED_INFORMATION | winproc.SYNCHRONIZE)
+        try:
+            self.assertEqual(winproc.creation_time(handle), created)
+            self.assertFalse(winproc.wait(handle, 0))  # toujours en vie / still alive
+        finally:
+            winproc.close_handle(handle)
+        with self.assertRaises(OSError):
+            winproc.open_process(0x7FFFFFF0, winproc.PROCESS_QUERY_LIMITED_INFORMATION)
+
+    def test_window_reading(self):
+        from fastsweep import winproc
+        for hwnd in winproc.top_level_windows()[:200]:
+            winproc.is_task_window(hwnd)
+            self.assertIsInstance(winproc.window_title(hwnd), str)
+            self.assertIsInstance(winproc.window_class(hwnd), str)
+            self.assertIsInstance(winproc.window_pid(hwnd), int)
+        apps, protected = processes.open_applications()  # le vrai bureau du runner / the runner's real desktop
+        self.assertNotIn(os.getpid(), {target.pid for target in apps})
+        self.assertGreaterEqual(protected, 0)
+        self.assertTrue(winproc.explorer_path().casefold().endswith("\\explorer.exe"))
+
+
+if __name__ == "__main__":
+    unittest.main()

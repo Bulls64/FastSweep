@@ -21,8 +21,9 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 from PySide6.QtTest import QTest
 from fastsweep import backdrop, cleanup, dialogs, glyphs, history, i18n, icons, inventory, models, system, theme, uninstall, widgets, workers
-from fastsweep import about, restore_page, restore_points, signing, update_ui, updater
+from fastsweep import about, open_apps_page, processes, restore_page, restore_points, signing, update_ui, updater
 from fastsweep import window as main_window
+from fake_windows import FakeSystem
 
 
 BUILT_IN_KEY = signing.PUBLIC_KEY  # la clé réellement livrée, avant que les tests la neutralisent / the shipped key, before tests neutralize it
@@ -1295,6 +1296,246 @@ class HelperTests(unittest.TestCase):
         files = {a: [models.FileCandidate("C:\\X", "low", "similar-name")], b: [models.FileCandidate("c:\\x", "high", "exact-name")]}
         with patch.object(cleanup, "file_candidates", side_effect=lambda app: files[app]):
             self.assertEqual([(c.path, c.confidence) for c in cleanup.file_candidates_for([a, b])], [("c:\\x", "high")])
+
+    # --- Applications ouvertes (reprises de CloseAllPython) / Open applications (taken from CloseAllPython) -------
+
+    def fake_desktop(self):
+        """Faux Windows : Bloc-notes, un éditeur qui refuse de se fermer, l'Explorateur et FastSweep lui-même.
+
+        Fake Windows: Notepad, an editor that refuses to close, File Explorer and FastSweep itself.
+        """
+        system = FakeSystem()
+        system.add_process(os.getpid(), r"C:\Tools\FastSweep.exe")
+        system.add_process(10, r"C:\Windows\explorer.exe", created=10)
+        system.add_process(100, r"C:\Windows\notepad.exe", created=111, memory=5 * 1024 * 1024)
+        system.add_process(200, r"C:\Program Files\Bravo\bravo.exe", created=222, exits_on_close=False)
+        system.add_window(1, 10, "Program Manager")
+        system.add_window(2, 100, "notes.txt - Bloc-notes")
+        system.add_window(3, 200, "Bravo Editor")
+        system.add_window(4, os.getpid(), "FastSweep")
+        system.descriptions[r"C:\Windows\notepad.exe"] = "Bloc-notes"
+        return system
+
+    def open_apps_window(self, system):
+        from contextlib import ExitStack
+        stack = ExitStack()
+        stack.enter_context(patch.object(processes, "api", system.module()))
+        for module in (open_apps_page, main_window):
+            stack.enter_context(patch.object(module, "is_windows", return_value=True))
+        self.addCleanup(stack.close)
+        window = self.checkbox_window()
+        window.switch_mode("open")
+        self.wait_for_workers(window)
+        return window
+
+    def open_rows(self, window):
+        page = window.open_page
+        return {page.table.item(row, open_apps_page.COL_NAME).text(): row for row in range(page.table.rowCount())}
+
+    def test_open_apps_page_lists_closable_applications_only(self):
+        window = self.open_apps_window(self.fake_desktop())
+        page = window.open_page
+        self.assertIs(window.pages.currentWidget(), page)
+        self.assertTrue(window.open_nav.isChecked())
+        self.assertEqual(window.page_title.text(), window.t("open_apps"))
+        self.assertEqual(sorted(self.open_rows(window)), ["Bloc-notes", "bravo"])  # ni l'Explorateur ni FastSweep / neither
+        row = self.open_rows(window)["Bloc-notes"]
+        self.assertEqual(page.table.item(row, open_apps_page.COL_PID).text(), "100")
+        self.assertIn("notes.txt", page.table.item(row, open_apps_page.COL_WINDOWS).text())
+        self.assertNotEqual(page.table.item(row, open_apps_page.COL_MEMORY).text(), "—")
+        self.assertIn(window.t("oa_protected_count").format(count=1), page.count_label.text())
+        self.assertEqual(page.mode_bar.label.text(), window.t("oa_force_warning"))  # forcée par défaut / forced by default
+        page.search.setText("notes")
+        page.populate_table()
+        self.assertEqual(list(self.open_rows(window)), ["Bloc-notes"])  # recherche dans les titres aussi / titles searched too
+        window.close()
+
+    def test_closing_is_forced_and_instant_by_default(self):
+        system = self.fake_desktop()
+        window = self.open_apps_window(system)
+        page = window.open_page
+        page.table.item(self.open_rows(window)["bravo"], open_apps_page.COL_CHECK).setCheckState(Qt.CheckState.Checked)
+        self.assertEqual(page.close_btn.text(), window.t("oa_close_count").format(count=1))
+        prompts = []
+        with patch.object(window, "confirm_risky", side_effect=lambda title, text: prompts.append(text) or True), \
+                patch.object(window, "record_history") as record:
+            page.close_checked()
+            self.wait_for_workers(window)
+        self.assertIn("bravo", prompts[0])
+        self.assertIn(window.t("oa_confirm_force"), prompts[0])
+        self.assertEqual(system.terminated, [(200, 1)])  # arrêté aussitôt, sans WM_CLOSE / stopped at once, no WM_CLOSE
+        self.assertEqual(system.posted, [])
+        self.assertEqual(record.call_args.args[1], "close_apps")
+        self.assertEqual(record.call_args.args[2], "success")
+        self.assertEqual(list(self.open_rows(window)), ["Bloc-notes"])  # liste relue / list read again
+        window.close()
+
+    def test_closing_can_skip_the_confirmation_and_close_everything(self):
+        system = self.fake_desktop()
+        window = self.open_apps_window(system)
+        window.settings.setValue(open_apps_page.SETTING_CLOSE_CONFIRM, False)
+        with patch.object(window, "confirm_risky") as confirm, patch.object(main_window.QMessageBox, "question") as question:
+            window.open_page.close_all()
+            self.wait_for_workers(window)
+        confirm.assert_not_called()
+        question.assert_not_called()
+        self.assertEqual(sorted(pid for pid, _ in system.terminated), [100, 200])
+        self.assertFalse(system.processes[10]["alive"] is False)  # l'Explorateur jamais / never File Explorer
+        self.assertEqual(window.open_page.table.rowCount(), 0)
+        self.assertEqual(window.open_page.empty_label.text(), window.t("oa_empty"))
+        window.close()
+
+    def test_graceful_close_offers_to_force_the_survivors(self):
+        system = self.fake_desktop()
+        window = self.open_apps_window(system)
+        window.settings.setValue(open_apps_page.SETTING_CLOSE_MODE, "graceful")
+        window.settings.setValue(open_apps_page.SETTING_CLOSE_TIMEOUT, 1)
+        window.settings.setValue(open_apps_page.SETTING_CLOSE_CONFIRM, False)
+        window.open_page.update_copy()
+        self.assertEqual(window.open_page.mode_bar.label.text(), window.t("oa_graceful_info"))
+        asked = []
+        with patch.object(processes.time, "sleep"), \
+                patch.object(window, "confirm_risky", side_effect=lambda title, text: asked.append(text) or True):
+            window.open_page.close_all()
+            self.wait_for_workers(window)
+            deadline = time.monotonic() + 5
+            while system.terminated == [] and time.monotonic() < deadline:
+                self.wait_for_workers(window)
+                QTest.qWait(20)
+        self.assertEqual(sorted(system.posted), [2, 3])  # WM_CLOSE à chaque fenêtre / to each window
+        self.assertFalse(system.processes[100]["alive"])  # Bloc-notes s'est fermé seul / Notepad closed by itself
+        self.assertIn("bravo", asked[0])  # l'éditeur resté ouvert est proposé / the editor still open is offered
+        self.assertEqual(system.terminated, [(200, 1)])
+        window.close()
+
+    def test_close_failures_are_explained(self):
+        system = self.fake_desktop()
+        system.processes[200]["deny"] = False
+        window = self.open_apps_window(system)
+        system.processes[200]["created"] = 999  # PID réutilisé entre-temps / PID reused in between
+        window.settings.setValue(open_apps_page.SETTING_CLOSE_CONFIRM, False)
+        window.open_page.table.checked = {(200, 222)}
+        with patch.object(open_apps_page.QMessageBox, "warning") as warning:
+            window.open_page.close_checked()
+            self.wait_for_workers(window)
+        self.assertIn(window.t("oa_err_process_changed"), warning.call_args.args[2])
+        self.assertEqual(system.terminated, [])
+        window.close()
+
+    def test_explorer_actions(self):
+        system = self.fake_desktop()
+        system.processes[10]["exits_on_close"] = False
+        system.add_window(20, 10, "Documents", cls="CabinetWClass")
+        window = self.open_apps_window(system)
+        page = window.open_page
+        page.close_explorer_windows()
+        self.wait_for_workers(window)
+        self.assertEqual(system.posted, [20])
+        self.assertEqual(page.status_label.text(), window.t("oa_explorer_closed").format(count=1))
+        with patch.object(open_apps_page.QMessageBox, "question", return_value=open_apps_page.QMessageBox.StandardButton.No):
+            page.restart_explorer()  # refusé : rien ne se passe / declined: nothing happens
+        self.assertEqual(system.terminated, [])
+        system.admin = True  # en administrateur, FastSweep ne lance jamais explorer.exe / never starts explorer.exe
+        with patch.object(open_apps_page.QMessageBox, "question", return_value=open_apps_page.QMessageBox.StandardButton.Yes), \
+                patch.object(open_apps_page.QMessageBox, "warning") as warning, \
+                patch.object(processes, "EXPLORER_RESTART_WAIT_ELEVATED", 0):
+            page.restart_explorer()
+            self.wait_for_workers(window)
+        self.assertEqual(system.terminated, [(10, 1)])
+        self.assertNotIn(("start_explorer", None), system.calls)
+        self.assertIn(window.t("oa_err_explorer_not_restarted"), warning.call_args.args[2])
+        window.close()
+
+    def test_delete_key_and_search_shortcuts_reach_the_open_apps_page(self):
+        system = self.fake_desktop()
+        window = self.open_apps_window(system)
+        with patch.object(window.open_page, "close_checked") as close, patch.object(window.open_page, "load") as load:
+            window.delete_current()
+            window.refresh_current()
+        close.assert_called_once()
+        load.assert_called_once()
+        window.focus_search()
+        self.assertTrue(window.open_page.search.hasFocus() or not window.isVisible())
+        window.close()
+
+    def test_closing_settings_are_saved_and_shown(self):
+        window = self.checkbox_window()
+        page = window.settings_page
+        self.assertEqual(page.close_mode_combo.currentData(), "force")
+        self.assertFalse(page.close_timeout.isEnabled())  # utile en fermeture douce seulement / graceful only
+        self.assertTrue(page.close_confirm.isChecked() and page.close_before_uninstall.isChecked())
+        page.close_mode_combo.setCurrentIndex(page.close_mode_combo.findData("graceful"))
+        page.close_timeout.setValue(25)
+        page.close_confirm.setChecked(False)
+        settings = window.settings
+        self.assertEqual(settings.value(open_apps_page.SETTING_CLOSE_MODE), "graceful")
+        self.assertEqual(open_apps_page.close_setting(settings, open_apps_page.SETTING_CLOSE_TIMEOUT), 25)
+        self.assertFalse(open_apps_page.close_setting(settings, open_apps_page.SETTING_CLOSE_CONFIRM))
+        self.assertTrue(page.close_timeout.isEnabled())
+        self.assertEqual(window.open_page.mode_bar.label.text(), window.t("oa_graceful_info"))
+        settings.setValue(open_apps_page.SETTING_CLOSE_MODE, "nonsense")
+        self.assertEqual(open_apps_page.close_setting(settings, open_apps_page.SETTING_CLOSE_MODE), "force")
+        settings.setValue(open_apps_page.SETTING_CLOSE_TIMEOUT, 9999)
+        self.assertEqual(open_apps_page.close_setting(settings, open_apps_page.SETTING_CLOSE_TIMEOUT), 120)
+        window.close()
+
+    def uninstall_with_running_app(self, choice):
+        """Désinstalle « Bravo » pendant que bravo.exe tourne ; ``choice`` : bouton cliqué (texte) ou None (Annuler).
+
+        Uninstalls "Bravo" while bravo.exe runs; ``choice``: button clicked (text) or None (Cancel).
+        """
+        system = self.fake_desktop()
+        window = self.open_apps_window(system)
+        app = next(app for app in window.classic_apps if app.name == "Bravo")
+        app.location = r"C:\Program Files\Bravo"
+        prompts = []
+
+        def exec_box(box):
+            prompts.append(box.text())
+            wanted = next((b for b in box.buttons() if choice and b.text() == window.t(choice)), None)
+            box.clickedButton = lambda: wanted
+            return 0
+
+        with patch.object(main_window.QMessageBox, "question", return_value=main_window.QMessageBox.StandardButton.Yes), \
+                patch.object(main_window.QMessageBox, "exec", exec_box), \
+                patch.object(window, "start_uninstall") as start:
+            window.uninstall_selected(app)
+            self.wait_for_workers(window)
+        return window, system, prompts, start, app
+
+    def test_uninstall_offers_to_close_the_running_application_first(self):
+        window, system, prompts, start, app = self.uninstall_with_running_app("running_close")
+        self.assertIn("bravo", prompts[0])
+        self.assertEqual(system.terminated, [(200, 1)])
+        start.assert_called_once_with(app)  # puis la désinstallation / then the uninstall
+        window.close()
+
+    def test_uninstall_can_go_on_without_closing_or_be_cancelled(self):
+        window, system, _prompts, start, app = self.uninstall_with_running_app("running_continue")
+        self.assertEqual(system.terminated, [])
+        start.assert_called_once_with(app)
+        window.close()
+        window, system, _prompts, start, _app = self.uninstall_with_running_app(None)
+        self.assertEqual(system.terminated, [])
+        start.assert_not_called()
+        window.close()
+
+    def test_uninstall_skips_the_question_when_nothing_runs_or_it_is_turned_off(self):
+        system = self.fake_desktop()
+        window = self.open_apps_window(system)
+        app = next(app for app in window.classic_apps if app.name == "Alpha")
+        app.location = r"C:\Program Files\Alpha"  # rien ne tourne depuis ce dossier / nothing runs from there
+        with patch.object(main_window.QMessageBox, "question", return_value=main_window.QMessageBox.StandardButton.Yes), \
+                patch.object(main_window.QMessageBox, "exec") as box, patch.object(window, "start_uninstall") as start:
+            window.uninstall_selected(app)
+            bravo = next(app for app in window.classic_apps if app.name == "Bravo")
+            bravo.location = r"C:\Program Files\Bravo"
+            window.settings.setValue(open_apps_page.SETTING_CLOSE_BEFORE_UNINSTALL, False)
+            window.uninstall_selected(bravo)
+        box.assert_not_called()
+        self.assertEqual(start.call_count, 2)
+        self.assertEqual(system.terminated, [])
+        window.close()
 
     def test_rule_selection_by_age_or_count_never_takes_the_protected_point(self):
         points = self.sample_points()  # 12 (01/10), 13 (15/10), 14 (30/10, protégé / protected)

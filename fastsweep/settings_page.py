@@ -1,6 +1,6 @@
-"""Page « Réglages » : apparence (thème, langue, opacité des fonds), mises à jour et « À propos ».
+"""Page « Réglages » : apparence (thème, langue, opacité des fonds), applications ouvertes, mises à jour et « À propos ».
 
-"Settings" page: appearance (theme, language, background opacity), updates and "About".
+"Settings" page: appearance (theme, language, background opacity), open applications, updates and "About".
 """
 from __future__ import annotations
 
@@ -14,12 +14,20 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSlider,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
 from . import __version__
 from .about import AboutSection
+from .open_apps_page import (
+    SETTING_CLOSE_BEFORE_UNINSTALL,
+    SETTING_CLOSE_CONFIRM,
+    SETTING_CLOSE_MODE,
+    SETTING_CLOSE_TIMEOUT,
+    close_setting,
+)
 from .theme import DEFAULT_OPACITY
 from .update_ui import SETTING_AUTO_CHECK, SETTING_AUTO_INSTALL, SETTING_WHATS_NEW, store_update_options
 
@@ -100,6 +108,25 @@ class SettingsPage(QWidget):
         opacity_layout.addWidget(self.opacity_slider)
         opacity_layout.addWidget(self.opacity_value)
         self.opacity_row = self.row(appearance, opacity)
+
+        # Applications ouvertes (reprises de CloseAllPython). / Open applications (taken from CloseAllPython).
+        self.open_apps_label = self.section(layout)
+        open_apps = self.card(layout)
+        self.close_mode_combo = QComboBox()
+        self.close_mode_combo.addItem("", "force")  # textes posés par update_copy() / texts set by update_copy()
+        self.close_mode_combo.addItem("", "graceful")
+        self.close_mode_combo.currentIndexChanged.connect(self.save_close_options)
+        self.close_mode_row = self.row(open_apps, self.close_mode_combo)
+        self.close_timeout = QSpinBox()
+        self.close_timeout.setRange(1, 120)
+        self.close_timeout.setFixedWidth(CONTROL_WIDTH)
+        self.close_timeout.valueChanged.connect(self.save_close_options)
+        self.close_timeout_row = self.row(open_apps, self.close_timeout)
+        self.close_confirm = QCheckBox()
+        self.close_before_uninstall = QCheckBox()
+        for check in (self.close_confirm, self.close_before_uninstall):
+            check.toggled.connect(self.save_close_options)
+        self.add_checks(open_apps, self.close_confirm, self.close_before_uninstall)
 
         self.updates_label = self.section(layout)
         updates = self.card(layout)
@@ -193,17 +220,22 @@ class SettingsPage(QWidget):
                               (self.opacity_slider, self.host.background_opacity),
                               (self.auto_check, settings.value(SETTING_AUTO_CHECK, True, type=bool)),
                               (self.auto_install, settings.value(SETTING_AUTO_INSTALL, False, type=bool)),
-                              (self.whats_new_auto, settings.value(SETTING_WHATS_NEW, True, type=bool))):
+                              (self.whats_new_auto, settings.value(SETTING_WHATS_NEW, True, type=bool)),
+                              (self.close_mode_combo, max(self.close_mode_combo.findData(close_setting(settings, SETTING_CLOSE_MODE)), 0)),
+                              (self.close_timeout, close_setting(settings, SETTING_CLOSE_TIMEOUT)),
+                              (self.close_confirm, close_setting(settings, SETTING_CLOSE_CONFIRM)),
+                              (self.close_before_uninstall, close_setting(settings, SETTING_CLOSE_BEFORE_UNINSTALL))):
             blocked = widget.blockSignals(True)
             if isinstance(widget, QComboBox):
                 widget.setCurrentIndex(value)
-            elif isinstance(widget, QSlider):
+            elif isinstance(widget, (QSlider, QSpinBox)):
                 widget.setValue(value)
             else:
                 widget.setChecked(value)
             widget.blockSignals(blocked)
         self.opacity_value.setText(percent(self.opacity_slider.value()))
         self.auto_install.setEnabled(self.auto_check.isChecked())
+        self.close_timeout.setEnabled(self.close_mode_combo.currentData() == "graceful")
         self.refresh_opacity_state()
 
     def refresh_opacity_state(self) -> None:
@@ -226,10 +258,13 @@ class SettingsPage(QWidget):
         self.appearance_label.setText(self.t("settings_appearance"))
         self.updates_label.setText(self.t("settings_updates"))
         self.about_label.setText(self.t("about"))
+        self.open_apps_label.setText(self.t("settings_open_apps"))
         for (title, description), title_key, description_key in (
                 (self.theme_row, "settings_theme", "settings_theme_desc"),
                 (self.language_row, "settings_language", "settings_language_desc"),
-                (self.whats_new_row, "settings_whats_new_title", "settings_whats_new_desc")):
+                (self.whats_new_row, "settings_whats_new_title", "settings_whats_new_desc"),
+                (self.close_mode_row, "settings_close_mode", "settings_close_mode_desc"),
+                (self.close_timeout_row, "settings_close_timeout", "settings_close_timeout_desc")):
             title.setText(self.t(title_key))
             description.setText(self.t(description_key))
         self.opacity_row[0].setText(self.t("settings_opacity"))
@@ -237,6 +272,15 @@ class SettingsPage(QWidget):
         self.theme_combo.setItemText(0, self.t("settings_theme_light"))
         self.theme_combo.setItemText(1, self.t("settings_theme_dark"))
         self.theme_combo.blockSignals(blocked)
+        blocked = self.close_mode_combo.blockSignals(True)
+        self.close_mode_combo.setItemText(0, self.t("settings_close_force"))
+        self.close_mode_combo.setItemText(1, self.t("settings_close_graceful"))
+        self.close_mode_combo.blockSignals(blocked)
+        self.close_mode_combo.setAccessibleName(self.t("settings_close_mode"))
+        self.close_timeout.setSuffix(self.t("settings_seconds"))
+        self.close_timeout.setAccessibleName(self.t("settings_close_timeout"))
+        self.close_confirm.setText(self.t("settings_close_confirm"))
+        self.close_before_uninstall.setText(self.t("settings_close_before_uninstall"))
         self.opacity_reset.setText(self.t("settings_opacity_reset"))
         self.opacity_slider.setAccessibleName(self.t("settings_opacity"))
         self.theme_combo.setAccessibleName(self.t("settings_theme"))
@@ -277,6 +321,21 @@ class SettingsPage(QWidget):
 
     def apply_opacity(self) -> None:
         self.host.set_background_opacity(self.opacity_slider.value())
+
+    def save_close_options(self) -> None:
+        """Mémorise les réglages de fermeture ; la page « Applications ouvertes » les relit aussitôt.
+
+        Remembers the closing settings; the "Open applications" page reads them again right away.
+        """
+        settings = self.host.settings
+        settings.setValue(SETTING_CLOSE_MODE, self.close_mode_combo.currentData())
+        settings.setValue(SETTING_CLOSE_TIMEOUT, self.close_timeout.value())
+        settings.setValue(SETTING_CLOSE_CONFIRM, self.close_confirm.isChecked())
+        settings.setValue(SETTING_CLOSE_BEFORE_UNINSTALL, self.close_before_uninstall.isChecked())
+        self.close_timeout.setEnabled(self.close_mode_combo.currentData() == "graceful")
+        open_page = getattr(self.host, "open_page", None)
+        if open_page is not None:
+            open_page.update_copy()  # bandeau du mode de fermeture / closing mode bar
 
     def save_update_options(self) -> None:
         store_update_options(self.host.settings, self.auto_check, self.auto_install)
