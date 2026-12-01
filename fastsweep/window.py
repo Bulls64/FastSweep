@@ -22,6 +22,8 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QSizePolicy,
+    QSpacerItem,
     QStackedWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -59,6 +61,7 @@ from .open_apps_page import (
     close_setting,
     error_text,
 )
+from .palette import CommandPalette, PaletteHotkey
 from .restore_page import RestorePointsPage
 from .system import is_admin, is_windows, relaunch_as_admin
 from .settings_page import SETTING_OPACITY, SettingsPage
@@ -95,6 +98,14 @@ COL_CHECK, COL_NAME, COL_PUBLISHER, COL_VERSION, COL_DATE, COL_SIZE = range(6)
 # Maximized or full-screen window: Windows pushes it out by its frame thickness and the top of the content
 # slips under the title bar. This inset (in logical pixels, so scaled with the DPI) brings it back down.
 MAXIMIZED_TOP_INSET = 8
+
+# Mode compact : fenêtre plus petite, volet réduit aux icônes, lignes resserrées.
+# Compact mode: smaller window, icon-only sidebar, tighter rows.
+SETTING_COMPACT = "compact"
+NORMAL_SIZE, NORMAL_MINIMUM = QSize(1160, 760), QSize(950, 650)
+COMPACT_SIZE, COMPACT_MINIMUM = QSize(820, 560), QSize(640, 440)
+SIDEBAR_WIDTH, SIDEBAR_COMPACT_WIDTH = 248, 56
+ROW_HEIGHT, COMPACT_ROW_HEIGHT = 48, 32
 
 
 SETTINGS_ORG, SETTINGS_APP = "FastSweep", "FastSweep"
@@ -168,6 +179,9 @@ class MainWindow(QMainWindow):
         self.mode = "classic"  # liste d'applications affichée / application list shown
         self.active_page = "apps"  # « apps », « open », « restore » ou « settings » / "apps", "open", "restore" or "settings"
         self.sidebar_collapsed = False
+        self.compact = self.settings.value(SETTING_COMPACT, False, type=bool)
+        self._normal_size: QSize | None = None  # taille d'avant le mode compact / size before compact mode
+        self.palette: CommandPalette | None = None  # créée à la première ouverture / created on first opening
         self.selected: AppEntry | None = None
         self.classic_apps: list[AppEntry] = []
         self.store_apps: list[AppEntry] = []
@@ -180,9 +194,12 @@ class MainWindow(QMainWindow):
         # Decided before the native window exists (transparent background for Acrylic).
         self._translucent = prepare_translucency(self)
         self._backdrop_checked = False
-        self.setMinimumSize(950, 650)
-        self.resize(1160, 760)
+        self.setMinimumSize(COMPACT_MINIMUM if self.compact else NORMAL_MINIMUM)
+        self.resize(COMPACT_SIZE if self.compact else NORMAL_SIZE)
+        self.palette_hotkey = PaletteHotkey(self)  # Win+Maj+U, enregistré au premier affichage / registered on first show
         self.build_ui()
+        if self.compact:
+            self.apply_compact()
         self.apply_theme()
         self.load_apps()
 
@@ -200,11 +217,18 @@ class MainWindow(QMainWindow):
         # Navigation pane, laid directly on the Acrylic backdrop.
         self.sidebar = QFrame()
         self.sidebar.setObjectName("sidebar")
-        self.sidebar.setFixedWidth(248)
-        side = QVBoxLayout(self.sidebar)
+        self.sidebar.setFixedWidth(SIDEBAR_WIDTH)
+        side = self.side_layout = QVBoxLayout(self.sidebar)
         side.setContentsMargins(8, 16, 8, 12)
         side.setSpacing(2)
-        brand = QHBoxLayout()
+        self.side_spacers: list[tuple[QSpacerItem, int]] = []  # (espace, hauteur normale) / (spacer, normal height)
+
+        def spacing(height: int) -> None:
+            spacer = QSpacerItem(0, height, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+            self.side_spacers.append((spacer, height))
+            side.addSpacerItem(spacer)
+
+        brand = self.brand_layout = QHBoxLayout()
         brand.setContentsMargins(12, 4, 12, 0)
         brand.setSpacing(12)
         self.brand_mark = mark = QLabel()  # éclair posé par refresh_icons() / bolt set by refresh_icons()
@@ -224,7 +248,7 @@ class MainWindow(QMainWindow):
         brand.addLayout(name_box)
         brand.addStretch(1)
         side.addLayout(brand)
-        side.addSpacing(24)
+        spacing(24)
         self.nav_label = QLabel()
         self.nav_label.setObjectName("sectionLabel")
         side.addWidget(self.nav_label)
@@ -235,7 +259,7 @@ class MainWindow(QMainWindow):
         self.store_nav.clicked.connect(lambda: self.switch_mode("store"))
         side.addWidget(self.classic_nav)
         side.addWidget(self.store_nav)
-        side.addSpacing(16)
+        spacing(16)
         self.system_label = QLabel()
         self.system_label.setObjectName("sectionLabel")
         side.addWidget(self.system_label)
@@ -262,7 +286,12 @@ class MainWindow(QMainWindow):
         self.restore_backup_btn = NavButton()
         self.history_btn = NavButton()
         # « Mises à jour » et « À propos » sont des sections de la page Réglages. / "Updates" and "About" are Settings sections.
-        for button, slot in ((self.restore_backup_btn, self.restore_backup), (self.history_btn, self.show_history)):
+        # Palette de recherche (Ctrl+K) et mode compact (Ctrl+Maj+M) : en bas du volet, la barre du haut ne change pas.
+        # Search palette (Ctrl+K) and compact mode (Ctrl+Shift+M): at the bottom of the sidebar, the top bar is unchanged.
+        self.palette_btn = NavButton()
+        self.compact_btn = NavButton()
+        for button, slot in ((self.restore_backup_btn, self.restore_backup), (self.history_btn, self.show_history),
+                             (self.palette_btn, self.show_palette), (self.compact_btn, self.toggle_compact)):
             button.setCheckable(False)  # actions, pas des pages / actions, not pages
             button.clicked.connect(slot)
             side.addWidget(button)
@@ -272,7 +301,7 @@ class MainWindow(QMainWindow):
         # Content panel: layer rounded at the top left, like a WinUI NavigationView.
         main = QWidget()
         main.setObjectName("panel")
-        main_layout = QVBoxLayout(main)
+        main_layout = self.main_layout = QVBoxLayout(main)
         main_layout.setContentsMargins(32, 24, 32, 20)
         main_layout.setSpacing(16)
         top = QHBoxLayout()
@@ -311,7 +340,7 @@ class MainWindow(QMainWindow):
         # Pages under the top bar: application list, open applications, restore points, settings.
         self.pages = QStackedWidget()
         self.apps_page = QWidget()
-        apps_layout = QVBoxLayout(self.apps_page)
+        apps_layout = self.apps_layout = QVBoxLayout(self.apps_page)
         apps_layout.setContentsMargins(0, 0, 0, 0)
         apps_layout.setSpacing(16)
         self.pages.addWidget(self.apps_page)
@@ -323,7 +352,7 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self.settings_page)
         main_layout.addWidget(self.pages, 1)
 
-        search_row = QHBoxLayout()
+        search_row = self.search_row = QHBoxLayout()
         search_row.setSpacing(8)
         self.search = SearchBox()
         self.search.search_changed.connect(self.populate_table)
@@ -362,7 +391,7 @@ class MainWindow(QMainWindow):
         card_layout.addWidget(self.empty_label, 1)
         apps_layout.addWidget(self.card, 1)
 
-        footer = QHBoxLayout()
+        footer = self.footer_layout = QHBoxLayout()
         self.count_label = QLabel()
         self.count_label.setObjectName("muted")
         self.count_label.setWordWrap(True)  # passe à la ligne plutôt que d'élargir la fenêtre / wraps rather than widening the window
@@ -375,7 +404,7 @@ class MainWindow(QMainWindow):
             footer.addWidget(check)
         apps_layout.addLayout(footer)
 
-        action_row = QHBoxLayout()
+        action_row = self.action_row = QHBoxLayout()
         action_row.setSpacing(8)
         self.status_label = QLabel(self.t("status_ready"))
         self.status_label.setObjectName("muted")
@@ -397,6 +426,10 @@ class MainWindow(QMainWindow):
         self.refresh_shortcut.activated.connect(self.refresh_current)
         self.delete_shortcut = QShortcut(QKeySequence("Delete"), self)
         self.delete_shortcut.activated.connect(self.delete_current)
+        self.compact_shortcut = QShortcut(QKeySequence("Ctrl+Shift+M"), self)
+        self.compact_shortcut.activated.connect(self.toggle_compact)
+        self.palette_shortcut = QShortcut(QKeySequence("Ctrl+K"), self)
+        self.palette_shortcut.activated.connect(self.show_palette)
         self.update_copy()
 
     def update_copy(self) -> None:
@@ -404,15 +437,12 @@ class MainWindow(QMainWindow):
         self.brand_title.setText(self.t("title"))
         self.brand_subtitle.setText(self.t("subtitle"))
         self.nav_label.setText(self.t("all"))
-        self.classic_nav.setText(self.t("classic"))
-        self.store_nav.setText(self.t("store"))
         self.system_label.setText(self.t("system_section"))
-        self.open_nav.setText(self.t("open_apps"))
-        self.restore_nav.setText(self.t("restore_points"))
-        self.settings_nav.setText(self.t("settings"))
+        for button, key in ((self.classic_nav, "classic"), (self.store_nav, "store"), (self.open_nav, "open_apps"),
+                            (self.restore_nav, "restore_points"), (self.settings_nav, "settings"),
+                            (self.restore_backup_btn, "restore_backup"), (self.history_btn, "history")):
+            self.label_button(button, self.t(key))
         self.refresh_update_button()
-        self.restore_backup_btn.setText(self.t("restore_backup"))
-        self.history_btn.setText(self.t("history"))
         if self.restore_active:
             self.page_title.setText(self.t("restore_points"))
             self.page_hint.setText(self.t("restore_points_hint"))
@@ -427,15 +457,16 @@ class MainWindow(QMainWindow):
             self.page_hint.setText(self.t("classic_hint" if self.mode == "classic" else "store_hint"))
         self.search.setPlaceholderText(self.t("search"))
         self.publisher_filter.setItemText(0, self.t("filter_publisher"))
-        self.refresh_btn.setText(self.t("refresh"))
+        self.label_button(self.refresh_btn, self.t("refresh"))
         self.table.setHorizontalHeaderLabels(["", self.t("name"), self.t("publisher"), self.t("version"), self.t("date"), self.t("size")])
         self.table.horizontalHeaderItem(COL_CHECK).setToolTip(self.t("check_all"))
         self.table.horizontalHeaderItem(COL_SIZE).setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         for check, key in ((self.restore_check, "restore"), (self.silent_check, "silent"), (self.auto_scan_check, "auto_scan")):
-            check.setText(self.t(key))
+            short = key + "_short"  # libellé court du mode compact / compact mode short label
+            check.setText(self.t(short if self.compact and short in STRINGS[self.lang] else key))
             check.setToolTip(self.t(key + "_tip"))
-        self.scan_btn.setText(self.t("scan"))
-        self.uninstall_btn.setText(self.t("queue_uninstall"))
+        self.label_button(self.scan_btn, self.t("scan"))
+        self.uninstall_btn.setText(self.t("uninstall_short" if self.compact else "queue_uninstall"))
         theme_label = self.t("theme_light" if self.dark else "theme_dark")
         self.theme_btn.setToolTip(theme_label)  # le texte reste dispo en infobulle et pour les lecteurs d'écran
         self.theme_btn.setAccessibleName(theme_label)  # the text stays available as tooltip and for screen readers
@@ -443,7 +474,12 @@ class MainWindow(QMainWindow):
         self.update_sidebar_toggle()
         admin = is_admin()
         self.admin_label.setText(self.t("admin_ok") if admin else self.t("admin"))
-        self.elevate_btn.setText(self.t("elevate"))
+        self.label_button(self.elevate_btn, self.t("elevate"))
+        self.label_button(self.palette_btn, self.t("settings_palette"))
+        self.label_button(self.compact_btn, self.t("settings_compact"))
+        # Infobulle avec le raccourci, dans les deux modes. / Tooltip with the shortcut, in both modes.
+        self.palette_btn.setToolTip(self.t("palette_open"))
+        self.compact_btn.setToolTip(self.t("compact_off" if self.compact else "compact_on"))
         self.elevate_btn.setVisible(not admin)
         self.table.setAccessibleName(self.t("all"))
         self.table.setAccessibleDescription(self.t("multi_select_hint"))
@@ -456,6 +492,17 @@ class MainWindow(QMainWindow):
         self.open_page.update_copy()
         self.restore_page.update_copy()
         self.settings_page.update_copy()
+        if self.palette is not None:
+            self.palette.update_copy()
+
+    def label_button(self, button: QPushButton, text: str) -> None:
+        """Libellé d'un bouton ; en mode compact, icône seule avec le texte en infobulle.
+
+        A button's label; in compact mode, icon only with the text as tooltip.
+        """
+        button.setText("" if self.compact else text)
+        button.setToolTip(text if self.compact else "")
+        button.setAccessibleName(text)
 
     def update_sidebar_toggle(self) -> None:
         label = self.t("show_sidebar" if self.sidebar_collapsed else "hide_sidebar")
@@ -477,6 +524,10 @@ class MainWindow(QMainWindow):
                              (self.theme_btn, "sun" if self.dark else "moon")):
             button.setIcon(glyph_icon(name, c["text"]))
         self.sidebar_toggle.setIcon(glyph_icon("menu", c["text"], size=18))
+        self.compact_btn.setIcon(glyph_icon("expand" if self.compact else "compact", c["text"]))
+        self.palette_btn.setIcon(glyph_icon("palette", c["text"]))
+        if self.palette is not None:
+            self.palette.set_theme(self.dark)
         self.brand_mark.setPixmap(bolt_pixmap(c["onAccent"], 30))
         self.uninstall_btn.setIcon(glyph_icon("trash", c["onAccent"]))
         self.search.set_theme(self.dark)
@@ -511,6 +562,7 @@ class MainWindow(QMainWindow):
         if self._backdrop_checked:
             return
         self._backdrop_checked = True
+        self.palette_hotkey.register()  # la fenêtre native existe maintenant / the native window exists now
         if self.check_updates:
             QTimer.singleShot(STARTUP_UPDATE_DELAY_MS, self.startup_update_check)
         # Acrylic au premier affichage (on voit, flouté, ce qui est derrière la fenêtre) ; si Windows le refuse, thème opaque.
@@ -547,6 +599,189 @@ class MainWindow(QMainWindow):
         self.sidebar_collapsed = not self.sidebar_collapsed
         self.sidebar.setVisible(not self.sidebar_collapsed)
         self.update_sidebar_toggle()
+
+    # --- Mode compact / Compact mode ----------------------------------------------------------------
+
+    def toggle_compact(self) -> None:
+        self.set_compact(not self.compact)
+
+    def set_compact(self, compact: bool) -> None:
+        """Passe en mode compact ou en revient ; mémorisé pour le prochain lancement.
+
+        Switches to compact mode or back; remembered for the next launch.
+        Fenêtre en taille normale : elle prend la taille compacte, puis retrouve sa taille d'avant en sortant.
+        Normal-size window: it takes the compact size, then gets its previous size back when leaving.
+        """
+        if compact == self.compact:
+            return
+        normal_state = not (self.windowState() & (Qt.WindowState.WindowMaximized | Qt.WindowState.WindowFullScreen))
+        if compact and normal_state:
+            self._normal_size = self.size()
+        self.compact = compact
+        self.settings.setValue(SETTING_COMPACT, compact)
+        self.apply_compact()
+        if normal_state:
+            self.resize(COMPACT_SIZE if compact else (self._normal_size or NORMAL_SIZE))
+        self.refresh_icons()
+        self.update_copy()
+
+    def apply_compact(self) -> None:
+        """Dispose la fenêtre selon ``self.compact`` : volet, marges, lignes, emplacement des boutons d'action.
+
+        Lays the window out according to ``self.compact``: sidebar, margins, rows, place of the action buttons.
+        """
+        compact = self.compact
+        self.setMinimumSize(COMPACT_MINIMUM if compact else NORMAL_MINIMUM)
+        # Volet réduit aux icônes ; les textes restent en infobulle (label_button). / Icon-only sidebar; texts stay as tooltips.
+        self.sidebar.setFixedWidth(SIDEBAR_COMPACT_WIDTH if compact else SIDEBAR_WIDTH)
+        self.side_layout.setContentsMargins(8, 12 if compact else 16, 8, 8 if compact else 12)
+        for spacer, height in self.side_spacers:
+            spacer.changeSize(0, 8 if compact else height, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        self.side_layout.invalidate()
+        self.brand_layout.setContentsMargins(*((2, 0, 2, 0) if compact else (12, 4, 12, 0)))  # logo centré / centered logo
+        for widget in (self.brand_title, self.brand_subtitle, self.nav_label, self.system_label, self.admin_label):
+            widget.setVisible(not compact)
+        # Contenu : marges et espaces resserrés, titre plus petit, sans la phrase d'aide.
+        # Content: tighter margins and gaps, smaller title, without the help line.
+        self.main_layout.setContentsMargins(*((16, 12, 16, 10) if compact else (32, 24, 32, 20)))
+        self.main_layout.setSpacing(10 if compact else 16)
+        self.apps_layout.setSpacing(8 if compact else 16)
+        self.page_hint.setVisible(not compact)
+        self.page_title.setProperty("compact", compact)
+        self.page_title.style().unpolish(self.page_title)
+        self.page_title.style().polish(self.page_title)
+        self.publisher_filter.setMinimumWidth(150 if compact else 190)
+        self.footer_layout.setSpacing(12 if compact else 20)
+        self.count_label.setWordWrap(not compact)  # une seule ligne en bas / a single line at the bottom
+        # « Analyser » et « Désinstaller » montent à côté de la recherche ; l'état rejoint le compteur en bas.
+        # "Scan" and "Uninstall" move up next to the search box; the status joins the counter at the bottom.
+        for widget in (self.scan_btn, self.uninstall_btn, self.status_label):
+            for layout in (self.search_row, self.action_row, self.footer_layout):
+                layout.removeWidget(widget)
+        if compact:
+            self.search_row.addWidget(self.scan_btn)
+            self.search_row.addWidget(self.uninstall_btn)
+            self.footer_layout.insertWidget(1, self.status_label)
+        else:
+            self.action_row.insertWidget(0, self.status_label)
+            self.action_row.addWidget(self.scan_btn)
+            self.action_row.addWidget(self.uninstall_btn)
+        self.table.setIconSize(QSize(16, 16) if compact else QSize(24, 24))
+        self.table.set_compact(compact, COMPACT_ROW_HEIGHT if compact else ROW_HEIGHT)
+        self.open_page.set_compact(compact)
+        self.restore_page.set_compact(compact)
+
+    # --- Palette de recherche / Search palette ---------------------------------------------------------
+
+    def show_palette(self) -> None:
+        """Ouvre la palette de recherche (Ctrl+K, bouton de la barre du haut ou Win+Maj+U depuis n'importe où).
+
+        Opens the search palette (Ctrl+K, top bar button or Win+Shift+U from anywhere).
+        """
+        if self.palette is None:
+            self.palette = CommandPalette(self)
+        self.palette.popup()
+
+    def bring_to_front(self) -> None:
+        """Ramène la fenêtre au premier plan, même réduite. / Brings the window to the front, even minimized."""
+        if self.isMinimized():
+            self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def row_of_key(self, key: str) -> int | None:
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, COL_NAME)
+            if item is not None and item.data(Qt.ItemDataRole.UserRole).key == key:
+                return row
+        return None
+
+    def reveal_app(self, app: AppEntry) -> AppEntry | None:
+        """Affiche la liste de l'application et sélectionne sa ligne (recherche et filtre effacés au besoin).
+
+        Shows the application's list and selects its row (search and filter cleared if needed).
+        Rend l'application de la liste actuelle (la palette peut tenir une copie d'avant une actualisation),
+        ou None si elle n'y est plus.
+        Returns the application from the current list (the palette may hold a copy from before a refresh),
+        or None if it is no longer there.
+        """
+        self.switch_mode(app.source)
+        row = self.row_of_key(app.key)
+        if row is None and (self.search.text() or self.publisher_filter.currentIndex() > 0):
+            blocked = self.publisher_filter.blockSignals(True)
+            self.publisher_filter.setCurrentIndex(0)
+            self.publisher_filter.blockSignals(blocked)
+            self.search.blockSignals(True)
+            self.search.clear()
+            self.search.blockSignals(False)
+            self.filter_table()
+            row = self.row_of_key(app.key)
+        if row is None:
+            return None
+        item = self.table.item(row, COL_NAME)
+        self.table.clearSelection()
+        self.table.setCurrentItem(item)
+        self.table.selectRow(row)
+        self.table.scrollToItem(item)
+        return item.data(Qt.ItemDataRole.UserRole)
+
+    def palette_uninstall(self, app: AppEntry) -> bool:
+        """Entrée sur un programme : fenêtre au premier plan, ligne sélectionnée, désinstallation habituelle (confirmée).
+
+        Enter on a program: window to the front, row selected, the usual (confirmed) uninstall.
+        """
+        current = self.reveal_app(app)
+        if current is None:
+            return False
+        self.bring_to_front()
+        self.uninstall_selected(current)
+        return True
+
+    def palette_details(self, app: AppEntry) -> bool:
+        current = self.reveal_app(app)
+        if current is None:
+            return False
+        self.bring_to_front()
+        self.show_details(self.row_of_key(current.key), COL_NAME)
+        return True
+
+    def palette_toggle_queue(self, app: AppEntry) -> tuple[bool, int] | None:
+        """Ctrl+Entrée : coche ou décoche l'application (file d'attente) sans quitter la palette.
+
+        Ctrl+Enter: checks or unchecks the application (queue) without leaving the palette.
+        Rend (cochée ?, nombre d'applications cochées dans sa liste), ou None si elle n'y est plus.
+        Returns (checked?, number of checked apps in its list), or None if it is no longer there.
+        """
+        apps = self.classic_apps if app.source == "classic" else self.store_apps
+        if not any(entry.key == app.key for entry in apps):
+            return None
+        checked = app.key not in self.table.checked
+        row = self.row_of_key(app.key) if self.mode == app.source else None
+        if row is not None:
+            self.table.set_rows_checked([row], checked)  # case de la ligne et compteur / row box and counter
+        else:  # autre liste, ou ligne masquée par la recherche / other list, or row hidden by the search
+            if checked:
+                self.table.checked.add(app.key)
+            else:
+                self.table.checked.discard(app.key)
+            self.table.sync_checks()
+        return checked, sum(1 for entry in apps if entry.key in self.table.checked)
+
+    def palette_close(self, target: processes.Target) -> None:
+        """Entrée sur une application ouverte : fermeture selon les réglages, puis la page « Applications ouvertes ».
+
+        Enter on an open application: closing according to the settings, then the "Open applications" page.
+        """
+        self.bring_to_front()
+        self.open_page.close_targets([target])  # confirmation et historique comme dans la page / like in the page
+        self.switch_mode("open")  # la liste se relit une fois la fermeture finie / the list is read again afterwards
+
+    def palette_show_target(self, target: processes.Target) -> None:
+        self.bring_to_front()
+        self.open_page.reveal_key = target.key
+        self.open_page.search.clear()
+        self.switch_mode("open")
 
     def toggle_language(self) -> None:
         self.lang = "en" if self.lang == "fr" else "fr"
@@ -689,6 +924,9 @@ class MainWindow(QMainWindow):
         for worker in list(self._size_workers):
             worker.wait()
         self.drop_update_task()  # une réponse réseau tardive n'ouvre rien après la fermeture / a late reply opens nothing after closing
+        self.palette_hotkey.unregister()
+        if self.palette is not None:
+            self.palette.close()
         event.accept()
 
     def drop_update_task(self) -> None:
@@ -732,6 +970,8 @@ class MainWindow(QMainWindow):
             self.populate_table()
             self.start_size_worker()
             self.status_label.setText(self.t("status_ready") if not error else error[:160])
+            if self.palette is not None:
+                self.palette.refresh()  # nouvelle liste, si la palette est ouverte / new list, if the palette is open
             if on_complete:
                 on_complete()
         self.run_background(load, loaded)
@@ -825,7 +1065,7 @@ class MainWindow(QMainWindow):
                              SortableItem(app.version or unknown_version), date_item, size_item)
                 for col, item in enumerate(row_items):
                     self.table.setItem(row, col, item)
-                self.table.setRowHeight(row, 48)
+                self.table.setRowHeight(row, COMPACT_ROW_HEIGHT if self.compact else ROW_HEIGHT)
             self.selected = None
             self.empty_label.setText(self.t("empty"))
             self.empty_label.setVisible(not visible)
@@ -857,8 +1097,8 @@ class MainWindow(QMainWindow):
         visible, checked = self.table.rowCount(), len(self.checked_apps())
         self.count_label.setText(self.t("count_checked").format(count=visible, checked=checked) if checked
                                  else self.t("count").format(count=visible))
-        self.uninstall_btn.setText(self.t("queue_uninstall_count").format(count=checked) if checked
-                                   else self.t("queue_uninstall"))
+        self.uninstall_btn.setText(self.t("uninstall_short_count" if self.compact else "queue_uninstall_count").format(count=checked)
+                                   if checked else self.t("uninstall_short" if self.compact else "queue_uninstall"))
         self.update_action_buttons()
 
     def uninstall_selection(self) -> None:
@@ -1253,7 +1493,8 @@ class MainWindow(QMainWindow):
         An available update lights up the "Settings" sidebar entry and shows in its section.
         """
         info = self.update_info
-        self.settings_nav.setToolTip(self.t("settings_update_badge").format(version=info.version) if info else "")
+        compact_tip = self.t("settings") if self.compact else ""
+        self.settings_nav.setToolTip(self.t("settings_update_badge").format(version=info.version) if info else compact_tip)
         self.settings_nav.setProperty("highlight", bool(info))
         self.settings_nav.style().unpolish(self.settings_nav)
         self.settings_nav.style().polish(self.settings_nav)

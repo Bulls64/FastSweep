@@ -1,6 +1,8 @@
-"""Page « Réglages » : apparence (thème, langue, opacité des fonds), applications ouvertes, mises à jour et « À propos ».
+"""Page « Réglages » : apparence (thème, langue, opacité des fonds, mode compact), palette de recherche, applications
+ouvertes, mises à jour et « À propos ».
 
-"Settings" page: appearance (theme, language, background opacity), open applications, updates and "About".
+"Settings" page: appearance (theme, language, background opacity, compact mode), search palette, open applications,
+updates and "About".
 """
 from __future__ import annotations
 
@@ -28,6 +30,7 @@ from .open_apps_page import (
     SETTING_CLOSE_TIMEOUT,
     close_setting,
 )
+from .palette import SETTING_PALETTE_HOTKEY
 from .theme import DEFAULT_OPACITY
 from .update_ui import SETTING_AUTO_CHECK, SETTING_AUTO_INSTALL, SETTING_WHATS_NEW, store_update_options
 
@@ -108,6 +111,16 @@ class SettingsPage(QWidget):
         opacity_layout.addWidget(self.opacity_slider)
         opacity_layout.addWidget(self.opacity_value)
         self.opacity_row = self.row(appearance, opacity)
+        self.compact_check = QCheckBox()
+        self.compact_check.toggled.connect(lambda checked: self.host.set_compact(checked))
+        self.compact_row = self.row(appearance, self.compact_check)
+
+        # Palette de recherche (Ctrl+K, Win+Maj+U). / Search palette (Ctrl+K, Win+Shift+U).
+        self.palette_label = self.section(layout)
+        palette = self.card(layout)
+        self.palette_hotkey_check = QCheckBox()
+        self.palette_hotkey_check.toggled.connect(self.save_palette_hotkey)
+        self.palette_hotkey_row = self.row(palette, self.palette_hotkey_check)
 
         # Applications ouvertes (reprises de CloseAllPython). / Open applications (taken from CloseAllPython).
         self.open_apps_label = self.section(layout)
@@ -224,7 +237,9 @@ class SettingsPage(QWidget):
                               (self.close_mode_combo, max(self.close_mode_combo.findData(close_setting(settings, SETTING_CLOSE_MODE)), 0)),
                               (self.close_timeout, close_setting(settings, SETTING_CLOSE_TIMEOUT)),
                               (self.close_confirm, close_setting(settings, SETTING_CLOSE_CONFIRM)),
-                              (self.close_before_uninstall, close_setting(settings, SETTING_CLOSE_BEFORE_UNINSTALL))):
+                              (self.close_before_uninstall, close_setting(settings, SETTING_CLOSE_BEFORE_UNINSTALL)),
+                              (self.compact_check, self.host.compact),
+                              (self.palette_hotkey_check, settings.value(SETTING_PALETTE_HOTKEY, True, type=bool))):
             blocked = widget.blockSignals(True)
             if isinstance(widget, QComboBox):
                 widget.setCurrentIndex(value)
@@ -237,6 +252,16 @@ class SettingsPage(QWidget):
         self.auto_install.setEnabled(self.auto_check.isChecked())
         self.close_timeout.setEnabled(self.close_mode_combo.currentData() == "graceful")
         self.refresh_opacity_state()
+
+    def refresh_palette_state(self) -> None:
+        """Description du raccourci global, ou pourquoi Windows l'a refusé. / Global shortcut description, or why Windows refused it."""
+        hotkey = getattr(self.host, "palette_hotkey", None)
+        failed = hotkey is not None and hotkey.failed
+        self.palette_hotkey_row[1].setText(self.t("settings_palette_hotkey_taken" if failed else "settings_palette_hotkey_desc"))
+
+    def save_palette_hotkey(self, checked: bool) -> None:
+        self.host.palette_hotkey.set_enabled(checked)
+        self.refresh_palette_state()
 
     def refresh_opacity_state(self) -> None:
         """Le curseur n'agit que sur les fonds translucides : sans Acrylic, il est grisé et dit pourquoi.
@@ -259,12 +284,17 @@ class SettingsPage(QWidget):
         self.updates_label.setText(self.t("settings_updates"))
         self.about_label.setText(self.t("about"))
         self.open_apps_label.setText(self.t("settings_open_apps"))
+        self.palette_label.setText(self.t("settings_palette"))
+        self.compact_check.setAccessibleName(self.t("settings_compact"))
+        self.palette_hotkey_check.setAccessibleName(self.t("settings_palette_hotkey"))
         for (title, description), title_key, description_key in (
                 (self.theme_row, "settings_theme", "settings_theme_desc"),
                 (self.language_row, "settings_language", "settings_language_desc"),
                 (self.whats_new_row, "settings_whats_new_title", "settings_whats_new_desc"),
                 (self.close_mode_row, "settings_close_mode", "settings_close_mode_desc"),
-                (self.close_timeout_row, "settings_close_timeout", "settings_close_timeout_desc")):
+                (self.close_timeout_row, "settings_close_timeout", "settings_close_timeout_desc"),
+                (self.compact_row, "settings_compact", "settings_compact_desc"),
+                (self.palette_hotkey_row, "settings_palette_hotkey", "settings_palette_hotkey_desc")):
             title.setText(self.t(title_key))
             description.setText(self.t(description_key))
         self.opacity_row[0].setText(self.t("settings_opacity"))
@@ -291,6 +321,7 @@ class SettingsPage(QWidget):
         self.whats_new_btn.setText(self.t("settings_whats_new_btn"))
         self.whats_new_auto.setText(self.t("whats_new_auto"))
         self.refresh_opacity_state()
+        self.refresh_palette_state()
         self.refresh_update_status()
         self.about.update_copy()
 

@@ -73,13 +73,15 @@ class OpenAppsPage(QWidget):
         self._pending_load = False
         self._busy = False
         self.error = ""
+        self.row_height = 44  # 32 en mode compact / 32 in compact mode
+        self.reveal_key: tuple | None = None  # application à sélectionner (palette) / application to select (palette)
         self.build_ui()
 
     def t(self, key: str) -> str:
         return self.host.t(key)
 
     def build_ui(self) -> None:
-        layout = QVBoxLayout(self)
+        layout = self.page_layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(16)
 
@@ -182,6 +184,13 @@ class OpenAppsPage(QWidget):
         else:
             self.update_check_ui()
 
+    def set_compact(self, compact: bool) -> None:
+        """Lignes et icônes resserrées du mode compact de la fenêtre. / Tighter rows and icons of the window's compact mode."""
+        self.row_height = 32 if compact else 44
+        self.page_layout.setSpacing(8 if compact else 16)
+        self.table.setIconSize(QSize(16, 16) if compact else QSize(24, 24))
+        self.table.set_compact(compact, self.row_height)
+
     def set_theme(self, dark: bool) -> None:
         c = colors(dark)
         self.refresh_btn.setIcon(glyph_icon("refresh", c["text"]))
@@ -218,6 +227,7 @@ class OpenAppsPage(QWidget):
         self.apps, self.protected_count = result
         self.table.checked &= {target.key for target in self.apps}  # seules les applications encore ouvertes / still open only
         self.populate_table()
+        self.reveal_key = None  # sélectionnée si elle est encore ouverte / selected if still open
         self.status_label.setText(self.t("status_ready"))
 
     def load_failed(self, error: str) -> None:
@@ -272,12 +282,18 @@ class OpenAppsPage(QWidget):
                     item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 for col, item in enumerate((check_item, name_item, windows_item, memory_item, pid_item)):
                     self.table.setItem(row, col, item)
-                self.table.setRowHeight(row, 44)
+                self.table.setRowHeight(row, self.row_height)
             if self.error:
                 self.empty_label.setText(self.error)
             else:
                 self.empty_label.setText(self.t("oa_no_match") if self.apps else self.t("oa_empty"))
             self.empty_label.setVisible(not visible and self._loaded)
+        if self.reveal_key is not None:
+            row = next((row for row, target in enumerate(visible) if target.key == self.reveal_key), None)
+            if row is not None:
+                self.reveal_key = None
+                self.table.selectRow(row)
+                self.table.scrollToItem(self.table.item(row, COL_NAME))
 
     def checked_apps(self) -> list[processes.Target]:
         """Applications cochées, y compris celles masquées par la recherche. / Checked apps, including those hidden by the search."""

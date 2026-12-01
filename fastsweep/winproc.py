@@ -87,6 +87,8 @@ def _user32():
     _proto(u.GetWindowLongW, ctypes.c_long, wintypes.HWND, ctypes.c_int)
     _proto(u.GetWindow, wintypes.HWND, wintypes.HWND, wintypes.UINT)
     _proto(u.PostMessageW, wintypes.BOOL, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+    _proto(u.RegisterHotKey, wintypes.BOOL, wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT)
+    _proto(u.UnregisterHotKey, wintypes.BOOL, wintypes.HWND, ctypes.c_int)
     return u
 
 
@@ -357,3 +359,23 @@ def uwp_app_pid(frame_hwnd: int, frame_pid: int) -> int:
 def post_close(hwnd: int) -> bool:
     """Demande à une fenêtre de se fermer, exactement comme son bouton X. / Asks a window to close, exactly like its X button."""
     return bool(_user32().PostMessageW(hwnd, WM_CLOSE, 0, 0))
+
+
+# --- Raccourci global / Global hotkey ----------------------------------------------------------------------------
+
+WM_HOTKEY = 0x0312
+MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, MOD_NOREPEAT = 0x0001, 0x0002, 0x0004, 0x0008, 0x4000
+
+
+def register_hotkey(hwnd: int, hotkey_id: int, modifiers: int, virtual_key: int) -> bool:
+    """Raccourci clavier valable dans tout Windows ; False si une autre application le possède déjà.
+
+    Keyboard shortcut valid across Windows; False if another application already owns it.
+    Windows envoie alors WM_HOTKEY (wParam = ``hotkey_id``) à la fenêtre ``hwnd``.
+    Windows then sends WM_HOTKEY (wParam = ``hotkey_id``) to the ``hwnd`` window.
+    """
+    return bool(_user32().RegisterHotKey(hwnd, hotkey_id, modifiers, virtual_key))
+
+
+def unregister_hotkey(hwnd: int, hotkey_id: int) -> None:
+    _user32().UnregisterHotKey(hwnd, hotkey_id)

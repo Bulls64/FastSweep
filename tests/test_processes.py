@@ -363,6 +363,17 @@ class RealWindowsTests(unittest.TestCase):
         self.assertGreaterEqual(protected, 0)
         self.assertTrue(winproc.explorer_path().casefold().endswith("\\explorer.exe"))
 
+    def test_global_hotkey_registration(self):
+        from fastsweep import winproc
+        # Ctrl+Alt+Maj+F24 : une combinaison que rien n'utilise ; hwnd 0 = raccourci du thread.
+        # Ctrl+Alt+Shift+F24: a combination nothing uses; hwnd 0 = thread hotkey.
+        modifiers = winproc.MOD_CONTROL | winproc.MOD_ALT | winproc.MOD_SHIFT | winproc.MOD_NOREPEAT
+        self.assertTrue(winproc.register_hotkey(0, 0x4654, modifiers, 0x87))
+        try:
+            self.assertFalse(winproc.register_hotkey(0, 0x4655, modifiers, 0x87))  # déjà pris / already taken
+        finally:
+            winproc.unregister_hotkey(0, 0x4654)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -280,6 +280,18 @@ class FluentTable(QTableWidget):
     def make_header(self, dark: bool) -> QHeaderView | None:
         return None  # en-tête standard / standard header
 
+    def set_compact(self, compact: bool, row_height: int) -> None:
+        """Mode compact : en-tête plus bas et ``row_height`` appliquée aux lignes déjà affichées.
+
+        Compact mode: lower header and ``row_height`` applied to the rows already shown.
+        """
+        header = self.horizontalHeader()
+        header.setProperty("compact", compact)
+        header.style().unpolish(header)
+        header.style().polish(header)
+        for row in range(self.rowCount()):
+            self.setRowHeight(row, row_height)
+
     def set_theme(self, dark: bool) -> None:
         self.delegate.set_theme(dark)
         self.viewport().update()

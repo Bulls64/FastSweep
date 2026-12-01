@@ -21,7 +21,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 from PySide6.QtTest import QTest
 from fastsweep import backdrop, cleanup, dialogs, glyphs, history, i18n, icons, inventory, models, system, theme, uninstall, widgets, workers
-from fastsweep import about, open_apps_page, processes, restore_page, restore_points, signing, update_ui, updater
+from fastsweep import about, open_apps_page, palette, processes, restore_page, restore_points, signing, update_ui, updater
 from fastsweep import window as main_window
 from fake_windows import FakeSystem
 
@@ -1331,6 +1331,230 @@ class HelperTests(unittest.TestCase):
     def open_rows(self, window):
         page = window.open_page
         return {page.table.item(row, open_apps_page.COL_NAME).text(): row for row in range(page.table.rowCount())}
+
+    # --- Mode compact / Compact mode ---------------------------------------------------------------
+
+    def test_compact_mode_tightens_the_window_and_comes_back(self):
+        window = self.checkbox_window()
+        window.resize(1100, 720)
+        window.set_compact(True)
+        self.assertTrue(window.compact)
+        self.assertEqual(window.sidebar.width(), main_window.SIDEBAR_COMPACT_WIDTH)
+        self.assertEqual(window.classic_nav.text(), "")  # icône seule / icon only
+        self.assertEqual(window.classic_nav.toolTip(), window.t("classic"))
+        self.assertEqual(window.classic_nav.accessibleName(), window.t("classic"))
+        self.assertTrue(window.brand_title.isHidden())
+        self.assertTrue(window.page_hint.isHidden())
+        self.assertEqual(window.table.rowHeight(0), main_window.COMPACT_ROW_HEIGHT)
+        self.assertGreaterEqual(window.search_row.indexOf(window.uninstall_btn), 0)  # à côté de la recherche / next to the search
+        self.assertGreaterEqual(window.footer_layout.indexOf(window.status_label), 0)
+        self.assertEqual(window.uninstall_btn.text(), window.t("uninstall_short"))
+        self.assertEqual(window.refresh_btn.text(), "")
+        self.assertEqual(window.refresh_btn.toolTip(), window.t("refresh"))
+        self.assertEqual(window.open_page.row_height, 32)
+        self.assertEqual(window.size(), main_window.COMPACT_SIZE)
+        self.assertTrue(window.settings.value(main_window.SETTING_COMPACT, type=bool))
+        self.assertEqual(window.compact_btn.toolTip(), window.t("compact_off"))
+        window.set_compact(False)
+        self.assertEqual(window.sidebar.width(), main_window.SIDEBAR_WIDTH)
+        self.assertEqual(window.classic_nav.text(), window.t("classic"))
+        self.assertEqual(window.classic_nav.toolTip(), "")
+        self.assertFalse(window.page_hint.isHidden())
+        self.assertEqual(window.table.rowHeight(0), main_window.ROW_HEIGHT)
+        self.assertGreaterEqual(window.action_row.indexOf(window.uninstall_btn), 0)
+        self.assertGreaterEqual(window.action_row.indexOf(window.status_label), 0)
+        self.assertEqual(window.uninstall_btn.text(), window.t("queue_uninstall"))
+        self.assertEqual(window.size().width(), 1100)  # taille d'avant / previous size
+        self.assertFalse(window.settings.value(main_window.SETTING_COMPACT, type=bool))
+        window.close()
+
+    def test_compact_mode_is_remembered_and_has_a_shortcut_and_a_setting(self):
+        window = self.checkbox_window()
+        window.compact_shortcut.activated.emit()  # Ctrl+Maj+M / Ctrl+Shift+M
+        self.assertTrue(window.compact)
+        window.close()
+        window = self.checkbox_window()  # relancé / relaunched
+        self.assertTrue(window.compact)
+        self.assertEqual(window.sidebar.width(), main_window.SIDEBAR_COMPACT_WIDTH)
+        self.assertEqual(window.table.rowHeight(0), main_window.COMPACT_ROW_HEIGHT)
+        self.assertTrue(window.settings_page.compact_check.isChecked())
+        window.settings_page.compact_check.setChecked(False)  # depuis les Réglages / from the Settings
+        self.assertFalse(window.compact)
+        window.compact_btn.click()
+        self.assertTrue(window.compact)
+        window.close()
+
+    # --- Palette de recherche / Search palette -------------------------------------------------------
+
+    def test_palette_ranks_name_starts_words_initials_then_other_fields(self):
+        self.assertEqual(palette.match("moz", "Mozilla Firefox"), (0, (0, 3)))
+        self.assertEqual(palette.match("fire", "Mozilla Firefox"), (1, (8, 4)))
+        self.assertEqual(palette.match("zil", "Mozilla Firefox"), (2, (2, 3)))
+        self.assertEqual(palette.match("mf", "Mozilla Firefox"), (3, None))
+        self.assertEqual(palette.match("mozcorp", "Mozilla Firefox", ("Mozcorp Inc.",)), (4, None))
+        self.assertIsNone(palette.match("zzz", "Mozilla Firefox", ("Mozilla",)))
+        self.assertEqual(palette.match("", "Anything"), (0, None))
+        entries = [palette.Entry("classic", name, "", None) for name in ("Bravo Tools", "Abravo", "Bravo")]
+        self.assertEqual([entry.name for entry in palette.search(entries, "bravo")], ["Bravo", "Bravo Tools", "Abravo"])
+
+    def palette_window(self):
+        window = self.checkbox_window()
+        window.store_apps = [models.AppEntry(name="Bravo Store", source="store", package_full_name="Bravo_1", publisher="Pub")]
+        window.show_palette()
+        target = processes.Target(pid=4242, created=7, exe_path=r"C:\Tools\bravo.exe", titles=["Bravo Editor"],
+                                  description="Bravo Editor", memory=3 * 1024 * 1024)
+        window.palette.targets = [target]
+        window.palette.refresh()
+        self.addCleanup(window.close)
+        return window, window.palette, target
+
+    def palette_names(self, pal):
+        return [pal.list.item(row).data(Qt.ItemDataRole.UserRole).name for row in range(pal.list.count())]
+
+    def test_palette_searches_programs_store_apps_and_open_apps_together(self):
+        window, pal, target = self.palette_window()
+        self.assertTrue(pal.isVisible())
+        pal.input.setText("bravo")
+        self.assertEqual(self.palette_names(pal), ["Bravo", "Bravo Editor", "Bravo Store"])
+        self.assertEqual(pal.chips["all"].text(), window.t("pal_all").format(count=3))
+        self.assertEqual(pal.chips["open"].text(), window.t("pal_open").format(count=1))
+        open_entry = next(pal.list.item(row).data(Qt.ItemDataRole.UserRole) for row in range(pal.list.count())
+                          if pal.list.item(row).data(Qt.ItemDataRole.UserRole).kind == "open")
+        self.assertIn("PID 4242", open_entry.subtitle)
+        QTest.keyClick(pal.input, Qt.Key.Key_Tab)  # filtre suivant : programmes / next filter: programs
+        self.assertEqual(pal.filter, "classic")
+        self.assertEqual(self.palette_names(pal), ["Bravo"])
+        QTest.keyClick(pal.input, Qt.Key.Key_Tab)
+        QTest.keyClick(pal.input, Qt.Key.Key_Tab)
+        self.assertEqual(self.palette_names(pal), ["Bravo Editor"])
+        self.assertEqual(pal.footer.text(), window.t("pal_hints_open"))
+        QTest.keyClick(pal.input, Qt.Key.Key_Backtab)
+        self.assertEqual(pal.filter, "store")
+        pal.input.setText("zzz")
+        self.assertTrue(pal.list.isHidden())
+        self.assertEqual(pal.empty_label.text(), window.t("pal_empty"))
+        QTest.keyClick(pal.input, Qt.Key.Key_Escape)
+        self.assertFalse(pal.isVisible())
+
+    def test_palette_enter_uninstalls_through_the_main_window(self):
+        window, pal, _ = self.palette_window()
+        pal.input.setText("charl")
+        with patch.object(window, "uninstall_selected") as uninstall:
+            QTest.keyClick(pal.input, Qt.Key.Key_Return)
+        self.assertFalse(pal.isVisible())
+        uninstall.assert_called_once()
+        self.assertEqual(uninstall.call_args.args[0].name, "Charlie")
+        self.assertIs(window.selected, uninstall.call_args.args[0])  # ligne sélectionnée / row selected
+        self.assertEqual(window.active_page, "apps")
+
+    def test_palette_reveals_an_app_hidden_by_the_search_or_another_list(self):
+        window, pal, _ = self.palette_window()
+        window.search.setText("alpha")
+        window.filter_table()
+        pal.input.setText("charlie")
+        with patch.object(window, "show_details") as details:
+            QTest.keyClick(pal.input, Qt.Key.Key_Right)  # → : détails / details
+        self.assertEqual(window.search.text(), "")
+        details.assert_called_once_with(window.row_of_key(window.selected.key), main_window.COL_NAME)
+        window.show_palette()
+        pal.input.setText("bravo store")
+        with patch.object(window, "uninstall_selected") as uninstall:
+            QTest.keyClick(pal.input, Qt.Key.Key_Return)
+        self.assertEqual(window.mode, "store")
+        self.assertEqual(uninstall.call_args.args[0].name, "Bravo Store")
+
+    def test_palette_ctrl_enter_adds_to_and_removes_from_the_queue(self):
+        window, pal, _ = self.palette_window()
+        pal.input.setText("alpha")
+        QTest.keyClick(pal.input, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+        self.assertTrue(pal.isVisible())  # la palette reste ouverte / the palette stays open
+        self.assertEqual([app.name for app in window.checked_apps()], ["Alpha"])
+        self.assertEqual(window.table.item(self.row_of(window, "Alpha"), main_window.COL_CHECK).checkState(), Qt.CheckState.Checked)
+        self.assertEqual(pal.footer.text(), window.t("pal_queued").format(name="Alpha", count=1))
+        QTest.keyClick(pal.input, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+        self.assertEqual(window.checked_apps(), [])
+        self.assertEqual(pal.footer.text(), window.t("pal_unqueued").format(name="Alpha", count=0))
+
+    def test_palette_enter_on_an_open_app_closes_it_like_the_page(self):
+        window, pal, target = self.palette_window()
+        pal.input.setText("bravo editor")
+        with patch.object(window.open_page, "close_targets") as close:
+            QTest.keyClick(pal.input, Qt.Key.Key_Return)
+        close.assert_called_once_with([target])
+        self.assertEqual(window.active_page, "open")
+        self.assertFalse(pal.isVisible())
+
+    def test_palette_waits_while_fastsweep_is_busy_and_follows_new_lists(self):
+        window, pal, _ = self.palette_window()
+        pal.input.setText("alpha")
+        window._busy = True
+        with patch.object(window, "uninstall_selected") as uninstall:
+            QTest.keyClick(pal.input, Qt.Key.Key_Return)
+        window._busy = False
+        uninstall.assert_not_called()
+        self.assertEqual(pal.footer.text(), window.t("pal_busy"))
+        window.classic_apps = [app for app in window.classic_apps if app.name != "Alpha"]
+        with patch.object(window, "uninstall_selected") as uninstall:
+            QTest.keyClick(pal.input, Qt.Key.Key_Return)  # résultat d'avant l'actualisation / result from before the refresh
+        uninstall.assert_not_called()
+        self.assertEqual(pal.footer.text(), window.t("pal_gone"))
+        pal.refresh()
+        self.assertEqual(self.palette_names(pal), [])
+
+    def test_palette_opens_with_ctrl_k_and_the_top_bar_button(self):
+        window = self.checkbox_window()
+        self.addCleanup(window.close)
+        window.palette_shortcut.activated.emit()
+        self.assertTrue(window.palette.isVisible())
+        window.palette.hide()
+        window.palette_btn.click()
+        self.assertTrue(window.palette.isVisible())
+        window.set_dark(not window.dark)  # suit le thème / follows the theme
+        self.assertEqual(window.palette.dark, window.dark)
+        window.toggle_language()
+        self.assertEqual(window.palette.input.placeholderText(), window.t("pal_placeholder"))
+
+    def test_global_hotkey_registers_on_windows_only_and_can_be_turned_off(self):
+        window = self.checkbox_window()
+        self.addCleanup(window.close)
+        hotkey = window.palette_hotkey
+        self.assertFalse(hotkey.register())  # hors Windows : rien / outside Windows: nothing
+        with patch.object(palette, "is_windows", return_value=True), \
+                patch.object(palette.winproc, "register_hotkey", return_value=False) as register:
+            self.assertFalse(hotkey.register())
+        register.assert_called_once_with(int(window.winId()), palette.HOTKEY_ID, palette.HOTKEY_MODIFIERS, ord("U"))
+        self.assertTrue(hotkey.failed)
+        window.settings_page.refresh_palette_state()
+        self.assertEqual(window.settings_page.palette_hotkey_row[1].text(), window.t("settings_palette_hotkey_taken"))
+        with patch.object(palette, "is_windows", return_value=True), \
+                patch.object(palette.winproc, "register_hotkey", return_value=True), \
+                patch.object(palette.winproc, "unregister_hotkey") as unregister:
+            self.assertTrue(hotkey.register())
+            self.assertFalse(hotkey.failed)
+            window.settings_page.palette_hotkey_check.setChecked(False)  # Réglages / Settings
+            unregister.assert_called_once_with(int(window.winId()), palette.HOTKEY_ID)
+            self.assertFalse(hotkey.registered)
+            self.assertFalse(window.settings.value(palette.SETTING_PALETTE_HOTKEY, type=bool))
+            self.assertFalse(hotkey.register())  # désactivé / turned off
+            window.settings_page.palette_hotkey_check.setChecked(True)
+            self.assertTrue(hotkey.registered)
+        self.assertEqual(window.settings_page.palette_hotkey_row[1].text(), window.t("settings_palette_hotkey_desc"))
+        with patch.object(palette.winproc, "unregister_hotkey"):
+            hotkey.unregister()
+
+    def test_hotkey_filter_reacts_to_its_wm_hotkey_only(self):
+        import ctypes
+        from ctypes import wintypes
+        calls = []
+        native_filter = palette._HotkeyFilter(lambda: calls.append(True))
+        msg = wintypes.MSG()
+        msg.message, msg.wParam = palette.winproc.WM_HOTKEY, palette.HOTKEY_ID
+        self.assertEqual(native_filter.nativeEventFilter(b"windows_generic_MSG", ctypes.addressof(msg)), (True, 0))
+        msg.wParam = palette.HOTKEY_ID + 1  # raccourci d'un autre / someone else's hotkey
+        self.assertEqual(native_filter.nativeEventFilter(b"windows_generic_MSG", ctypes.addressof(msg)), (False, 0))
+        self.assertEqual(native_filter.nativeEventFilter(b"xcb_generic_event_t", ctypes.addressof(msg)), (False, 0))
+        self.qt_app.processEvents()
+        self.assertEqual(calls, [True])
 
     def test_open_apps_page_lists_closable_applications_only(self):
         window = self.open_apps_window(self.fake_desktop())

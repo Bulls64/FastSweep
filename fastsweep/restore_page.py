@@ -145,13 +145,14 @@ class RestorePointsPage(QWidget):
         self._pending_load = False
         self._busy = False
         self.error = ""
+        self.row_height = 44  # 32 en mode compact / 32 in compact mode
         self.build_ui()
 
     def t(self, key: str) -> str:
         return self.host.t(key)
 
     def build_ui(self) -> None:
-        layout = QVBoxLayout(self)
+        layout = self.page_layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(16)
 
@@ -244,6 +245,13 @@ class RestorePointsPage(QWidget):
             self.populate_table()  # dates, types et statut traduits / translated dates, types and status
         else:
             self.update_check_ui()
+
+    def set_compact(self, compact: bool) -> None:
+        """Lignes et icônes resserrées du mode compact de la fenêtre. / Tighter rows and icons of the window's compact mode."""
+        self.row_height = 32 if compact else 44
+        self.page_layout.setSpacing(8 if compact else 16)
+        self.table.setIconSize(QSize(16, 16) if compact else QSize(16, 16))
+        self.table.set_compact(compact, self.row_height)
 
     def set_theme(self, dark: bool) -> None:
         c = colors(dark)
@@ -359,7 +367,7 @@ class RestorePointsPage(QWidget):
                 for col, item in enumerate((check_item, date_item, description_item, SortableItem(self.type_label(point)),
                                             sequence_item, status_item)):
                     self.table.setItem(row, col, item)
-                self.table.setRowHeight(row, 44)
+                self.table.setRowHeight(row, self.row_height)
             if self.error:
                 self.empty_label.setText(self.error)
             else:

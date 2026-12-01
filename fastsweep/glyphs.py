@@ -44,6 +44,9 @@ ICONS = {
     "window": '<rect x="3" y="4" width="14" height="12" rx="1.5"/><path d="M3 7.5h14"/>',
     "folder": '<path d="M3 6a1 1 0 0 1 1-1h4l2 2h6a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',
     "close": '<path d="M5 5l10 10M15 5L5 15"/>',
+    "compact": '<path d="M3 8h5V3M17 12h-5v5M8 8L3 3M12 12l5 5"/>',  # flèches vers l'intérieur / arrows pointing in
+    "expand": '<path d="M3 7V3h4M17 13v4h-4M3 3l5 5M17 17l-5-5"/>',  # flèches vers l'extérieur / arrows pointing out
+    "palette": '<rect x="2.5" y="4" width="15" height="12" rx="2"/><path d="M6 8.5h8M6 11.5h5"/>',
 }
 
 # Éclair très simple (une ligne brisée pleine) sur la grille 20 × 20 ; sert au logo du volet et à l'icône de l'application.

@@ -159,6 +159,7 @@ def _theme_stylesheet(dark: bool, translucent: bool, opacity: int) -> str:
         #brandMark {{ background: {c["accent"]}; border-radius: 8px; }}
         #brandTitle {{ font-weight: 600; }}
         #pageTitle {{ font-size: 28px; font-weight: 600; }}
+        #pageTitle[compact="true"] {{ font-size: 20px; }}
         #muted {{ color: {c["text2"]}; }}
         #caption {{ color: {c["text2"]}; font-size: 12px; }}
         #navDivider {{ background: {c["divider"]}; border: none; margin: 0 4px; }}
@@ -239,6 +240,7 @@ def _theme_stylesheet(dark: bool, translucent: bool, opacity: int) -> str:
         QHeaderView, QTableCornerButton::section {{ background: transparent; border: none; }}
         QHeaderView::section {{ background: transparent; color: {c["text2"]}; border: none; border-bottom: 1px solid {c["divider"]};
                                 padding: 0 12px; min-height: 40px; font-size: 12px; font-weight: 600; }}
+        QHeaderView[compact="true"]::section {{ min-height: 28px; }}
         QListWidget {{ background: {c["card"]}; border: 1px solid {c["cardStroke"]}; border-radius: 4px; outline: 0; padding: 2px;
                        selection-background-color: transparent; selection-color: {c["text"]}; }}
         QListWidget::item {{ border: none; padding: 0 12px; }}

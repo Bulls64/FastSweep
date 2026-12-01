@@ -63,8 +63,10 @@ FastSweep lists the desktop programs and Microsoft Store apps installed on your 
 
 **Interface**
 - WinUI 3 style, light and dark themes, English and French.
+- **Compact mode** (`Ctrl+Shift+M`, top bar button or Settings): a smaller window with an icon-only sidebar, tighter rows and the main actions next to the search box. It is remembered for the next launch.
+- **Search palette** (`Ctrl+K`, or `Win+Shift+U` from anywhere in Windows, even while FastSweep is minimized): one floating search box for desktop programs, Store apps and open applications. `Enter` uninstalls or closes, `Ctrl+Enter` adds a program to the queue or removes it, `→` shows details, `Tab` changes the filter, `Esc` hides it. Actions go through the main window, with the same confirmations and history as the pages. The global shortcut can be turned off in Settings.
 - Acrylic translucency on Windows 11 22H2 and later, with a **background opacity** slider in Settings (0% shows the most of what is behind, 100% makes backgrounds solid; text stays sharp). Older versions keep the same colors on opaque backgrounds.
-- A **Settings** page groups theme, language, background opacity, closing options, updates and the About section.
+- A **Settings** page groups theme, language, background opacity, compact mode, the palette shortcut, closing options, updates and the About section.
 - A **What's new** window lists the latest GitHub release notes (date, compact, in the interface language). It opens once on the first start of a new version (can be turned off) and on demand from Settings; if that release is not installed yet, it offers the update.
 - **Updates from GitHub**: FastSweep checks the latest release at startup (can be turned off), or on demand from Settings; the Settings entry lights up when a new version is available. It shows what's new, downloads the executable for the PC's processor (x64 or ARM64), verifies it (size, SHA-256 checksum, file type and processor, GitHub address), swaps it in and restarts. The old version is put back if anything fails. An optional setting installs updates automatically, without asking.
 - Local history of every operation, which can be exported to JSON.
@@ -115,6 +117,9 @@ Run `build.bat` by double-clicking it or from a terminal. It checks Python, inst
 | Key | Action |
 | --- | --- |
 | `Ctrl+F` | Search |
+| `Ctrl+K` | Open the search palette |
+| `Win+Shift+U` | Open the search palette from any application (can be turned off in Settings) |
+| `Ctrl+Shift+M` | Compact mode on or off |
 | `F5` | Refresh the current page |
 | `Space` | Check or uncheck the selected rows |
 | `Del` | Uninstall the checked apps, close the checked open applications, or delete the checked restore points |
@@ -145,6 +150,7 @@ py -m unittest discover -s tests -v
 | `fastsweep/updater.py`, `update_ui.py` | Update from GitHub releases: lookup, verified download, executable swap; update window |
 | `fastsweep/about.py` | About section of Settings |
 | `fastsweep/settings_page.py` | Settings page |
+| `fastsweep/palette.py` | Search palette and its global shortcut |
 | `fastsweep/window.py`, `open_apps_page.py`, `restore_page.py`, `dialogs.py` | Interface |
 | `fastsweep/widgets.py`, `theme.py`, `glyphs.py`, `backdrop.py` | WinUI components, themes, icons, Acrylic |
 | `fastsweep/i18n.py` | English and French texts |
@@ -200,8 +206,10 @@ FastSweep liste les programmes classiques et les applications Microsoft Store in
 
 **Interface**
 - Style WinUI 3, thèmes clair et sombre, français et anglais.
+- **Mode compact** (`Ctrl+Maj+M`, bouton de la barre du haut ou Réglages) : une fenêtre plus petite, avec un volet réduit aux icônes, des lignes resserrées et les actions principales à côté de la recherche. Il est mémorisé pour le prochain lancement.
+- **Palette de recherche** (`Ctrl+K`, ou `Win+Maj+U` depuis n'importe où dans Windows, même FastSweep réduit) : une seule recherche flottante pour les programmes classiques, les applications du Store et les applications ouvertes. `Entrée` désinstalle ou ferme, `Ctrl+Entrée` ajoute un programme à la file ou l'en retire, `→` affiche les détails, `Tab` change de filtre, `Échap` la masque. Les actions passent par la fenêtre principale, avec les mêmes confirmations et le même historique que les pages. Le raccourci global se désactive dans les Réglages.
 - Transparence Acrylic sous Windows 11 22H2 et plus récent, avec un curseur **d'opacité des fonds** dans les Réglages (0 % laisse le plus voir l'arrière-plan, 100 % rend les fonds pleins ; le texte reste net). Les versions plus anciennes gardent les mêmes couleurs sur des fonds opaques.
-- Une page **Réglages** regroupe le thème, la langue, l'opacité des fonds, les options de fermeture, les mises à jour et la section « À propos ».
+- Une page **Réglages** regroupe le thème, la langue, l'opacité des fonds, le mode compact, le raccourci de la palette, les options de fermeture, les mises à jour et la section « À propos ».
 - Une fenêtre **Nouveautés** liste les notes de la dernière release GitHub (date, rendu compact, langue de l'interface). Elle s'ouvre une fois au premier démarrage d'une nouvelle version (désactivable) et à la demande depuis les Réglages ; si cette release n'est pas encore installée, elle propose la mise à jour.
 - **Mises à jour depuis GitHub** : FastSweep cherche la dernière release au démarrage (désactivable) ou à la demande depuis les Réglages ; l'entrée « Réglages » s'allume quand une nouvelle version est disponible. Il affiche les nouveautés, télécharge l'exécutable adapté au processeur du PC (x64 ou ARM64), le vérifie (taille, somme SHA-256, type de fichier et processeur, adresse GitHub), le remplace et se relance. L'ancienne version est remise en place si quelque chose échoue. Un réglage facultatif installe les mises à jour automatiquement, sans rien demander.
 - Historique local de toutes les opérations, exportable en JSON.
@@ -252,6 +260,9 @@ Lancez `build.bat`, par double-clic ou dans un terminal. Il vérifie Python, ins
 | Touche | Action |
 | --- | --- |
 | `Ctrl+F` | Rechercher |
+| `Ctrl+K` | Ouvrir la palette de recherche |
+| `Win+Maj+U` | Ouvrir la palette de recherche depuis n'importe quelle application (désactivable dans les Réglages) |
+| `Ctrl+Maj+M` | Activer ou quitter le mode compact |
 | `F5` | Actualiser la page affichée |
 | `Espace` | Cocher ou décocher les lignes sélectionnées |
 | `Suppr` | Désinstaller les applications cochées, fermer les applications ouvertes cochées, ou supprimer les points de restauration cochés |
@@ -282,6 +293,7 @@ py -m unittest discover -s tests -v
 | `fastsweep/updater.py`, `update_ui.py` | Mise à jour depuis les releases GitHub : recherche, téléchargement vérifié, remplacement de l'exécutable ; fenêtre de mise à jour |
 | `fastsweep/about.py` | Section « À propos » des Réglages |
 | `fastsweep/settings_page.py` | Page Réglages |
+| `fastsweep/palette.py` | Palette de recherche et son raccourci global |
 | `fastsweep/window.py`, `open_apps_page.py`, `restore_page.py`, `dialogs.py` | Interface |
 | `fastsweep/widgets.py`, `theme.py`, `glyphs.py`, `backdrop.py` | Composants WinUI, thèmes, icônes, Acrylic |
 | `fastsweep/i18n.py` | Textes français et anglais |
