@@ -2586,16 +2586,52 @@ class HelperTests(unittest.TestCase):
                 "PUBLIC": "", "ONEDRIVE": "", "PROGRAMW6432": "", "COMMONPROGRAMFILES": "", "COMMONPROGRAMFILES(X86)": "",
                 "SYSTEMROOT": str(root / "Windows")}
 
+    def directory_link(self, target: Path, link: Path) -> None:
+        """Lien vers un dossier : lien symbolique, ou jonction si Windows refuse le lien.
+
+        Link to a folder: a symbolic link, or a junction when Windows refuses the link.
+        Sous Windows, un lien symbolique demande les droits administrateur ou le mode développeur (erreur 1314) ;
+        une jonction, non, et le nettoyage doit la refuser de la même façon.
+        On Windows, a symbolic link needs administrator rights or Developer Mode (error 1314); a junction does
+        not, and the cleanup must refuse it the same way.
+        """
+        try:
+            os.symlink(target, link, target_is_directory=True)
+            return
+        except OSError as exc:
+            if sys.platform != "win32" or getattr(exc, "winerror", None) != 1314:
+                raise
+        try:
+            import _winapi
+
+            _winapi.CreateJunction(str(target), str(link))
+        except (ImportError, AttributeError, OSError) as exc:
+            self.skipTest(f"ni lien symbolique ni jonction / neither symbolic link nor junction: {exc}")
+
     def test_file_scan_never_follows_a_link_named_after_the_app(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "Local").mkdir()
             (root / "Precious").mkdir()
-            os.symlink(root / "Precious", root / "Local" / "Acme Cleaner", target_is_directory=True)
+            self.directory_link(root / "Precious", root / "Local" / "Acme Cleaner")
             (root / "Local" / "Acme Publisher").mkdir()
-            os.symlink(root / "Precious", root / "Local" / "Vendor", target_is_directory=True)
+            self.directory_link(root / "Precious", root / "Local" / "Vendor")
             with patch.dict(os.environ, self.scan_env(root)):
                 paths = [c.path for c in cleanup.file_candidates(models.AppEntry(name="Acme Cleaner", publisher="Vendor"))]
+        self.assertEqual(paths, [])
+
+    @unittest.skipUnless(sys.platform == "win32", "jonctions : Windows uniquement / junctions: Windows only")
+    def test_file_scan_never_follows_a_junction_named_after_the_app(self):
+        import _winapi
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "Local").mkdir()
+            (root / "Precious").mkdir()
+            _winapi.CreateJunction(str(root / "Precious"), str(root / "Local" / "Acme Cleaner"))  # sans droits / no rights needed
+            self.assertTrue(cleanup.path_is_reparse_point(root / "Local" / "Acme Cleaner"))
+            with patch.dict(os.environ, self.scan_env(root)):
+                paths = [c.path for c in cleanup.file_candidates(models.AppEntry(name="Acme Cleaner"))]
         self.assertEqual(paths, [])
 
     def test_file_scan_never_offers_personal_or_system_folders(self):
