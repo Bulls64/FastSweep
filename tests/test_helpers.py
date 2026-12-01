@@ -1397,7 +1397,18 @@ class HelperTests(unittest.TestCase):
         entries = [palette.Entry("classic", name, "", None) for name in ("Bravo Tools", "Abravo", "Bravo")]
         self.assertEqual([entry.name for entry in palette.search(entries, "bravo")], ["Bravo", "Bravo Tools", "Abravo"])
 
+    def without_real_processes(self):
+        """Ni la palette ni la page « Applications ouvertes » ne lisent les vrais processus (sous Windows, la CI).
+
+        Neither the palette nor the "Open applications" page reads the real processes (on Windows, the CI).
+        """
+        for module in (palette, open_apps_page):
+            patcher = patch.object(module, "is_windows", return_value=False)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
     def palette_window(self):
+        self.without_real_processes()
         window = self.checkbox_window()
         window.store_apps = [models.AppEntry(name="Bravo Store", source="store", package_full_name="Bravo_1", publisher="Pub")]
         window.show_palette()
@@ -1501,7 +1512,8 @@ class HelperTests(unittest.TestCase):
         pal.refresh()
         self.assertEqual(self.palette_names(pal), [])
 
-    def test_palette_opens_with_ctrl_k_and_the_top_bar_button(self):
+    def test_palette_opens_with_ctrl_k_and_the_sidebar_entry(self):
+        self.without_real_processes()
         window = self.checkbox_window()
         self.addCleanup(window.close)
         window.palette_shortcut.activated.emit()
@@ -1518,7 +1530,8 @@ class HelperTests(unittest.TestCase):
         window = self.checkbox_window()
         self.addCleanup(window.close)
         hotkey = window.palette_hotkey
-        self.assertFalse(hotkey.register())  # hors Windows : rien / outside Windows: nothing
+        with patch.object(palette, "is_windows", return_value=False):
+            self.assertFalse(hotkey.register())  # hors Windows : rien / outside Windows: nothing
         with patch.object(palette, "is_windows", return_value=True), \
                 patch.object(palette.winproc, "register_hotkey", return_value=False) as register:
             self.assertFalse(hotkey.register())
