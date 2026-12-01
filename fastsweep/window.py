@@ -865,15 +865,18 @@ class MainWindow(QMainWindow):
             self.load_apps()
 
     def delete_current(self) -> None:
-        """Suppr : désinstalle les applications, ferme les applications ouvertes ou supprime les points cochés.
+        """Suppr : désinstalle les applications, ferme les applications ouvertes, termine les processus en arrière-plan
+        ou supprime les points cochés.
 
-        Del: uninstalls apps, closes open applications or deletes checked points.
+        Del: uninstalls apps, closes open applications, ends background processes or deletes checked points.
         """
         if self.restore_active:
             self.restore_page.delete_checked()
         elif self.active_page == "open":
             self.open_page.close_checked()
-        elif self.active_page in ("settings", "background"):
+        elif self.active_page == "background":
+            self.background_page.end_checked()
+        elif self.active_page == "settings":
             return
         else:
             self.uninstall_selection()

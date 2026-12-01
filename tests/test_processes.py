@@ -416,6 +416,83 @@ class BackgroundTests(unittest.TestCase):
         self.assertEqual(self.names(report)[0], "MsMpEng.exe")
 
 
+class RestartTests(unittest.TestCase):
+    """Redémarrer un processus en arrière-plan : relu avant l'arrêt, relancé avec sa commande d'origine.
+
+    Restarting a background process: read before stopping, started again with its original command.
+    """
+
+    def setUp(self):
+        system = self.system = FakeSystem()
+        system.add_process(300, r"C:\Program Files\Steam\steam.exe", created=30)
+        system.add_process(301, r"C:\Program Files\Steam\steamwebhelper.exe", created=31)
+        system.add_process(302, r"C:\Program Files\Steam\steamwebhelper.exe", created=32)
+        system.add_process(500, None, created=50, name="MsMpEng.exe")
+        system.add_process(20, r"C:\Windows\System32\svchost.exe", created=20)
+        system.command_lines[300] = '"C:\\Program Files\\Steam\\steam.exe" -silent'
+        system.command_lines[301] = system.command_lines[302] = '"C:\\Program Files\\Steam\\steamwebhelper.exe" -lang=fr'
+        patcher = patch.object(processes, "api", system.module())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def target(self, pid):
+        info = self.system.processes[pid]
+        return processes.Target(pid, info["created"], info["path"])
+
+    def test_command_arguments(self):
+        self.assertEqual(processes.command_arguments('"C:\\A B\\x.exe" -a "b c"'), '-a "b c"')
+        self.assertEqual(processes.command_arguments(r"C:\x.exe /quiet"), "/quiet")
+        self.assertEqual(processes.command_arguments('"C:\\A B\\x.exe"'), "")
+        self.assertEqual(processes.command_arguments(r"C:\x.exe"), "")
+
+    def test_restart_keeps_the_arguments_and_starts_identical_helpers_once(self):
+        results = processes.restart_processes([self.target(300), self.target(301), self.target(302)])
+        self.assertEqual([r.status for r in results], [processes.RESTARTED] * 3)
+        self.assertEqual(sorted(pid for pid, _ in self.system.terminated), [300, 301, 302])
+        self.assertEqual(self.system.started, [
+            ("command", '"C:\\Program Files\\Steam\\steam.exe" -silent', r"C:\Program Files\Steam"),
+            ("command", '"C:\\Program Files\\Steam\\steamwebhelper.exe" -lang=fr', r"C:\Program Files\Steam")])
+        # Arrêté avant d'être relancé / stopped before being started again
+        self.assertLess(self.system.calls.index(("terminate", 300)),
+                        self.system.calls.index(("start", self.system.command_lines[300])))
+
+    def test_without_a_readable_command_line_the_executable_alone_is_started(self):
+        del self.system.command_lines[300]
+        processes.restart_processes([self.target(300)])
+        self.assertEqual(self.system.started[0][1], '"C:\\Program Files\\Steam\\steam.exe"')
+
+    def test_unknown_location_or_windows_process_is_never_stopped(self):
+        results = processes.restart_processes([self.target(500), self.target(20)])
+        self.assertEqual([(r.status, r.error_key) for r in results],
+                         [(processes.FAILED, "restart_no_path"), (processes.PROTECTED, None)])
+        self.assertEqual(self.system.terminated, [])
+        self.assertEqual(self.system.started, [])
+
+    def test_as_administrator_a_normal_process_is_never_restarted_elevated(self):
+        self.system.admin = True
+        self.system.elevated.update({300: False, 301: True})
+        self.system.add_process(400, r"C:\Tools\agent.exe", created=40)
+        self.system.elevated[400] = False
+        results = processes.restart_processes([self.target(300), self.target(301), self.target(400)])
+        by_pid = {r.target.pid: r for r in results}
+        self.assertEqual(by_pid[300].error_key, "restart_needs_normal_rights")  # des arguments / has arguments
+        self.assertEqual(by_pid[301].status, processes.RESTARTED)  # était déjà administrateur / was already elevated
+        self.assertEqual(by_pid[400].status, processes.RESTARTED)
+        self.assertNotIn(300, [pid for pid, _ in self.system.terminated])
+        self.assertIn(("unelevated", r"C:\Tools\agent.exe"), self.system.started)  # par l'Explorateur / through Explorer
+        self.assertIn(("command", self.system.command_lines[301], r"C:\Program Files\Steam"), self.system.started)
+
+    def test_start_failure_and_vanished_process(self):
+        self.system.start_error = OSError("blocked by policy")
+        result = processes.restart_processes([self.target(300)])[0]
+        self.assertEqual((result.status, result.error_key, result.detail), (processes.FAILED, "restart_failed", "blocked by policy"))
+        self.system.start_error = None
+        self.system.processes[301]["alive"] = False  # déjà terminé : relancé quand même / already gone: started anyway
+        self.assertEqual(processes.restart_processes([self.target(301)])[0].status, processes.RESTARTED)
+        stale = processes.Target(302, 999, self.system.processes[302]["path"])  # PID repris / reused PID
+        self.assertEqual(processes.restart_processes([stale])[0].error_key, "process_changed")
+
+
 @unittest.skipUnless(sys.platform == "win32", "Win32 réel : Windows uniquement / real Win32: Windows only")
 class RealWindowsTests(unittest.TestCase):
     """Appels ctypes réels (x64 et ARM64 dans la CI) : rien n'est fermé, seulement lu.
@@ -468,6 +545,14 @@ class RealWindowsTests(unittest.TestCase):
         self.assertLessEqual(len(report.top), processes.BACKGROUND_LIMIT)
         self.assertGreaterEqual(report.count, len(report.top))
         self.assertNotIn(os.getpid(), [p.pid for p in report.top])
+
+    def test_command_line_and_elevation_of_this_process(self):
+        from fastsweep import winproc
+        line = winproc.command_line(os.getpid())
+        self.assertIn(os.path.basename(sys.executable).casefold(), (line or "").casefold())
+        self.assertIn(winproc.is_elevated(os.getpid()), (True, False))
+        self.assertIsNone(winproc.command_line(0x7FFFFFF0))
+        self.assertTrue(os.path.isfile(os.path.join(winproc.system_directory(), "Taskmgr.exe")))
 
     def test_global_hotkey_registration(self):
         from fastsweep import winproc

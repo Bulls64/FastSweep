@@ -24,6 +24,10 @@ class FakeSystem:
         self.calls = []  # ("terminate" | "wait" | "start_explorer", pid), dans l'ordre / in call order
         self.admin = False
         self.descriptions = {}
+        self.command_lines = {}  # pid -> ligne de commande / command line
+        self.elevated = {}  # pid -> True / False (absent : inconnu / unknown)
+        self.started = []  # ("command", ligne, dossier) ou ("unelevated", exe) / or
+        self.start_error = None
 
     def add_process(self, pid, path, created=1000, ppid=0, exits_on_close=True, deny=False, memory=0, session=1, name=None):
         self.processes[pid] = {"path": path, "created": created, "ppid": ppid, "alive": True,
@@ -107,6 +111,17 @@ class FakeSystem:
             for pid, p in system.processes.items() if p["alive"]]
         mod.file_description = lambda path: system.descriptions.get(path, "")
         mod.is_admin = lambda: system.admin
+
+        def start(kind, *args):
+            if system.start_error:
+                raise system.start_error
+            system.started.append((kind, *args))
+            system.calls.append(("start", args[0]))
+
+        mod.command_line = lambda pid: system.command_lines.get(pid)
+        mod.is_elevated = lambda pid: system.elevated.get(pid)
+        mod.start_command = lambda command, cwd: start("command", command, cwd)
+        mod.start_unelevated = lambda exe: start("unelevated", exe)
         mod.start_explorer = system.start_explorer
         mod.top_level_windows = top_level_windows
         mod.is_task_window = lambda hwnd: system._window(hwnd)["task"]

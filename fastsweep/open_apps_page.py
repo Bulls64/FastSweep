@@ -29,7 +29,8 @@ SETTING_CLOSE_BEFORE_UNINSTALL = "close_before_uninstall"
 CLOSE_DEFAULTS = {SETTING_CLOSE_MODE: "force", SETTING_CLOSE_TIMEOUT: processes.DEFAULT_GRACEFUL_TIMEOUT,
                   SETTING_CLOSE_CONFIRM: True, SETTING_CLOSE_BEFORE_UNINSTALL: True}
 ERROR_KEYS = {"access_denied": "oa_err_access_denied", "process_changed": "oa_err_process_changed",
-              "explorer_not_restarted": "oa_err_explorer_not_restarted"}
+              "explorer_not_restarted": "oa_err_explorer_not_restarted",
+              "restart_no_path": "bg_err_no_path", "restart_needs_normal_rights": "bg_err_needs_normal_rights"}
 
 
 def close_setting(settings, key: str):

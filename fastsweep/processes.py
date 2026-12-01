@@ -27,6 +27,7 @@ SYSTEM_PIDS = frozenset({0, 4})
 EXPLORER_WINDOW_CLASSES = frozenset({"cabinetwclass", "exploremwclass"})
 
 CLOSED, FORCED, STILL_RUNNING, FAILED, PROTECTED = "closed", "forced", "still_running", "failed", "protected"
+RESTARTED = "restarted"
 FORCE_WAIT_MS = 3000  # attente commune après TerminateProcess / shared wait after TerminateProcess
 DEFAULT_GRACEFUL_TIMEOUT = 10  # secondes laissées aux applications en fermeture douce / seconds given in graceful mode
 
@@ -197,6 +198,15 @@ class BackgroundProcess:
     exe_path: str | None  # None si Windows refuse de le dire / None if Windows will not tell
     protected: bool  # partie de Windows / part of Windows
     description: str = ""  # FileDescription de l'exécutable / of the executable
+    created: int = 0  # heure de création : détecte un PID réutilisé / creation time: detects a reused PID
+
+    @property
+    def key(self) -> tuple[int, int]:
+        return self.pid, self.created
+
+    def target(self) -> Target:
+        """La cible à terminer ou redémarrer, vérifiée par son heure de création. / The target to end or restart."""
+        return Target(self.pid, self.created, self.exe_path, description=self.description or self.app_name)
 
     @property
     def app_name(self) -> str:
@@ -266,7 +276,7 @@ def background_processes(windows: list[WindowInfo], include_system: bool = False
             path = None  # PID réutilisé entre-temps : pas le chemin d'un autre programme / PID reused meanwhile
         description = api.file_description(path) if path else ""
         top.append(BackgroundProcess(process.pid, process.name or f"PID {process.pid}", process.private_memory, path,
-                                     protected, description))
+                                     protected, description, process.created))
     return BackgroundReport(top, len(found), sum(process.private_memory for process, _ in found))
 
 
@@ -452,8 +462,89 @@ def close_processes(targets: list[Target], timeout: float, force: bool = False, 
     return results
 
 
+# --- Redémarrage / Restart -----------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Launch:
+    """Comment relancer un processus : lu avant de l'arrêter. / How to start a process again: read before stopping it."""
+
+    command: str  # ligne de commande d'origine / original command line
+    cwd: str  # dossier de l'exécutable / the executable's folder
+    exe_path: str
+    unelevated: bool  # FastSweep administrateur, processus normal : passer par l'Explorateur / go through Explorer
+
+
+def command_arguments(command: str) -> str:
+    """Ce qui suit l'exécutable dans une ligne de commande (vide s'il n'y a pas d'argument).
+
+    What follows the executable in a command line (empty if there is no argument).
+    """
+    command = command.strip()
+    if command.startswith('"'):
+        end = command.find('"', 1)
+        return command[end + 1:].strip() if end > 0 else ""
+    return command.partition(" ")[2].strip()
+
+
+def launch_plan(target: Target) -> Launch:
+    """Lit comment relancer ``target`` ; ProcessError si FastSweep ne peut pas le relancer fidèlement.
+
+    Reads how to start ``target`` again; ProcessError if FastSweep cannot start it again faithfully.
+    """
+    if not target.exe_path:
+        raise ProcessError("restart_no_path")
+    command = api.command_line(target.pid) or f'"{target.exe_path}"'
+    unelevated = False
+    if api.is_admin() and api.is_elevated(target.pid) is False:
+        # Ne jamais relancer en administrateur un processus qui tournait avec les droits normaux. L'Explorateur le
+        # relance sans élévation, mais sans arguments : refusé s'il en avait.
+        # Never restart as administrator a process that ran with normal rights. Explorer restarts it unelevated, but
+        # without arguments: refused if it had some.
+        if command_arguments(command):
+            raise ProcessError("restart_needs_normal_rights")
+        unelevated = True
+    return Launch(command, ntpath.dirname(target.exe_path), target.exe_path, unelevated)
+
+
+def restart_processes(targets: list[Target]) -> list[Result]:
+    """Arrête puis relance chaque cible avec sa ligne de commande d'origine.
+
+    Stops then starts each target again with its original command line.
+    Plusieurs instances avec la même commande (processus annexes) ne sont relancées qu'une fois.
+    Several instances with the same command (helper processes) are started only once.
+    """
+    results, plans = [], {}
+    for target in targets:
+        if target.protected:
+            results.append(Result(target, PROTECTED))
+            continue
+        try:
+            plans[target.key] = launch_plan(target)
+        except ProcessError as error:
+            results.append(Result(target, FAILED, error.key, error.detail))
+    started: set[tuple[str, bool]] = set()
+    for result in force_processes([target for target in targets if target.key in plans]):
+        if result.status not in (CLOSED, FORCED):
+            results.append(result)
+            continue
+        plan = plans[result.target.key]
+        signature = (plan.command.casefold(), plan.unelevated)
+        if signature not in started:
+            try:
+                if plan.unelevated:
+                    api.start_unelevated(plan.exe_path)
+                else:
+                    api.start_command(plan.command, plan.cwd)
+            except OSError as exc:
+                results.append(Result(result.target, FAILED, "restart_failed", str(exc)))
+                continue
+            started.add(signature)
+        results.append(Result(result.target, RESTARTED, elapsed=result.elapsed))
+    return results
+
+
 def summarize(results: list[Result]) -> dict[str, int]:
-    counts = {CLOSED: 0, FORCED: 0, STILL_RUNNING: 0, FAILED: 0, PROTECTED: 0}
+    counts = {CLOSED: 0, FORCED: 0, STILL_RUNNING: 0, FAILED: 0, PROTECTED: 0, RESTARTED: 0}
     for result in results:
         counts[result.status] += 1
     return counts

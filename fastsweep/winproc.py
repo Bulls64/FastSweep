@@ -285,6 +285,102 @@ def system_processes() -> list[SystemProcess]:
         offset += info.NextEntryOffset
 
 
+PROCESS_COMMAND_LINE_INFORMATION = 60  # Windows 8.1 et plus récent / Windows 8.1 and later
+TOKEN_QUERY = 0x0008
+TOKEN_ELEVATION = 20
+CREATE_NEW_PROCESS_GROUP = 0x00000200
+CREATE_NO_WINDOW = 0x08000000
+
+
+@lru_cache(maxsize=None)
+def _ntdll_process():
+    n = _ntdll()
+    _proto(n.NtQueryInformationProcess, ctypes.c_ulong, wintypes.HANDLE, wintypes.ULONG, ctypes.c_void_p, wintypes.ULONG,
+           ctypes.POINTER(wintypes.ULONG))
+    return n
+
+
+@lru_cache(maxsize=None)
+def _advapi32():
+    a = system_dll("advapi32", use_last_error=True)
+    _proto(a.OpenProcessToken, wintypes.BOOL, wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE))
+    _proto(a.GetTokenInformation, wintypes.BOOL, wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+           ctypes.POINTER(wintypes.DWORD))
+    return a
+
+
+def command_line(pid: int) -> str | None:
+    """Ligne de commande complète d'un processus (exécutable et arguments), None si Windows la refuse.
+
+    A process's full command line (executable and arguments), None if Windows refuses it.
+    """
+    try:
+        handle = open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION)
+    except OSError:
+        return None
+    try:
+        size = 4096
+        for _ in range(4):
+            buffer = ctypes.create_string_buffer(size)
+            needed = wintypes.ULONG(0)
+            status = _ntdll_process().NtQueryInformationProcess(handle, PROCESS_COMMAND_LINE_INFORMATION, buffer, size,
+                                                                 ctypes.byref(needed))
+            if status == STATUS_INFO_LENGTH_MISMATCH:
+                size = max(size * 2, needed.value)
+                continue
+            if status:
+                return None
+            text = UNICODE_STRING.from_buffer(buffer)
+            return ctypes.wstring_at(text.Buffer, text.Length // 2) if text.Buffer and text.Length else None
+        return None
+    finally:
+        close_handle(handle)
+
+
+def is_elevated(pid: int) -> bool | None:
+    """Le processus tourne-t-il en administrateur ? None si on ne peut pas le savoir.
+
+    Does the process run as administrator? None if it cannot be told.
+    """
+    try:
+        handle = open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION)
+    except OSError:
+        return None
+    try:
+        token = wintypes.HANDLE()
+        if not _advapi32().OpenProcessToken(handle, TOKEN_QUERY, ctypes.byref(token)):
+            return None
+        try:
+            elevation, needed = wintypes.DWORD(0), wintypes.DWORD(0)
+            if not _advapi32().GetTokenInformation(token, TOKEN_ELEVATION, ctypes.byref(elevation),
+                                                   ctypes.sizeof(elevation), ctypes.byref(needed)):
+                return None
+            return bool(elevation.value)
+        finally:
+            close_handle(token)
+    finally:
+        close_handle(handle)
+
+
+def start_command(command: str, cwd: str | None) -> None:
+    """Relance un processus avec sa ligne de commande d'origine, sans console ni lien avec FastSweep.
+
+    Starts a process again with its original command line, without a console or link to FastSweep.
+    """
+    subprocess.Popen(command, cwd=cwd if cwd and os.path.isdir(cwd) else None, close_fds=True,  # noqa: S603 - sa propre commande
+                     creationflags=CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
+
+
+def start_unelevated(exe_path: str) -> None:
+    """Démarre un programme avec les droits normaux de l'utilisateur, même quand FastSweep est administrateur.
+
+    Starts a program with the user's normal rights, even while FastSweep is administrator.
+    L'Explorateur (non élevé) le lance à sa place ; il ne transmet aucun argument.
+    File Explorer (not elevated) starts it instead; it passes no argument.
+    """
+    subprocess.Popen([explorer_path(), exe_path], close_fds=True)  # noqa: S603 - chemin système fixe / fixed system path
+
+
 def session_of(pid: int) -> int | None:
     """Session Windows d'un processus, None si elle est illisible. / Windows session of a process, None if unreadable."""
     session = wintypes.DWORD(0)
@@ -322,6 +418,15 @@ def explorer_path() -> str:
 def start_explorer() -> None:
     """Démarre le shell Windows (bureau, barre des tâches, menu Démarrer). / Starts the Windows shell."""
     subprocess.Popen([explorer_path()], close_fds=True)  # noqa: S603 - chemin système fixe / fixed system path
+
+
+def start_task_manager() -> None:
+    """Ouvre le Gestionnaire des tâches de System32. / Opens the Task Manager from System32.
+
+    Par ShellExecute (os.startfile) : son manifeste demande l'élévation pour un administrateur, que CreateProcess refuserait.
+    Through ShellExecute (os.startfile): its manifest asks for elevation for an administrator, which CreateProcess would refuse.
+    """
+    os.startfile(ntpath.join(system_directory(), "Taskmgr.exe"))  # noqa: S606 - chemin système fixe / fixed system path
 
 
 @lru_cache(maxsize=512)

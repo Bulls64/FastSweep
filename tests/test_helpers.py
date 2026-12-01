@@ -1403,11 +1403,83 @@ class HelperTests(unittest.TestCase):
         page = window.background_page
         self.assertEqual(page.empty_label.text(), window.t("bg_error").format(error="denied"))
         self.assertTrue(page.table.isHidden())
-        window.delete_current()  # Suppr ne fait rien ici / Del does nothing here
-        window.focus_search()
+        with patch.object(background_page.QMessageBox, "information") as info:
+            window.delete_current()  # Suppr sans processus choisi : simple message / Del with nothing chosen: a message
+        info.assert_called_once()
+        window.focus_search()  # pas de recherche sur cette page / no search on this page
         window.set_compact(True)
         self.assertEqual(page.row_height, 32)
         self.assertTrue(page.hint_bar.isHidden())
+
+    def test_background_processes_can_be_ended_but_not_windows_ones(self):
+        system = self.background_desktop()
+        window = self.background_window(system)
+        page = window.background_page
+        page.include_system_check.setChecked(True)
+        self.wait_for_workers(window)
+        rows = {page.table.item(row, background_page.COL_NAME).text(): row for row in range(page.table.rowCount())}
+        protected_row = rows[f"{window.t('bg_windows')} · svchost"]
+        self.assertFalse(page.table.is_checkable(protected_row))  # cadenas, pas de case / lock, no box
+        self.assertFalse(page.end_btn.isEnabled())
+        page.table.item(rows["Steam"], background_page.COL_CHECK).setCheckState(Qt.CheckState.Checked)
+        self.assertEqual(page.end_btn.text(), window.t("bg_end_count").format(count=1))
+        self.assertEqual(page.restart_btn.text(), window.t("bg_restart_count").format(count=1))
+        prompts = []
+        with patch.object(window, "confirm_risky", side_effect=lambda title, text: prompts.append(text) or True), \
+                patch.object(window, "record_history") as record:
+            window.delete_current()  # Suppr = Terminer / Del = End
+            self.wait_for_workers(window)
+        self.assertIn("Steam", prompts[0])
+        self.assertIn(window.t("bg_confirm_warning"), prompts[0])
+        self.assertEqual([pid for pid, _ in system.terminated], [300])
+        self.assertEqual(record.call_args.args[1:3], ("end_processes", "success"))
+        self.assertEqual(page.status_label.text(), window.t("bg_ended").format(count=1))
+        self.assertEqual(page.checked_processes(), [])
+
+    def test_background_restart_relaunches_the_original_command(self):
+        system = self.background_desktop()
+        system.command_lines[300] = '"C:\\Program Files\\Steam\\steam.exe" -silent'
+        window = self.background_window(system)
+        page = window.background_page
+        page.table.item(0, background_page.COL_CHECK).setCheckState(Qt.CheckState.Checked)  # Steam
+        with patch.object(window, "confirm_risky", return_value=True), patch.object(window, "record_history") as record:
+            page.restart_btn.click()
+            self.wait_for_workers(window)
+        self.assertEqual(system.started, [("command", '"C:\\Program Files\\Steam\\steam.exe" -silent', r"C:\Program Files\Steam")])
+        self.assertEqual(record.call_args.args[1:3], ("restart_processes", "success"))
+        self.assertEqual(page.status_label.text(), window.t("bg_restarted").format(count=1))
+
+    def test_background_actions_can_be_cancelled_and_report_failures(self):
+        system = self.background_desktop()
+        window = self.background_window(system)
+        page = window.background_page
+        page.table.selectRow(1)  # « tiny », sélectionné sans case cochée / selected without a checked box
+        self.assertTrue(page.end_btn.isEnabled())
+        with patch.object(window, "confirm_risky", return_value=False):
+            page.end_btn.click()
+        self.assertEqual(system.terminated, [])
+        system.admin = True  # FastSweep administrateur, processus normal avec arguments / admin, normal process with arguments
+        system.elevated[600] = False
+        system.command_lines[600] = r"C:\Tools\tiny.exe --watch"
+        with patch.object(window, "confirm_risky", return_value=True), patch.object(window, "record_history"), \
+                patch.object(background_page.QMessageBox, "warning") as warning:
+            page.restart_btn.click()
+            self.wait_for_workers(window)
+        self.assertEqual(system.terminated, [])  # refusé avant tout arrêt / refused before stopping anything
+        self.assertIn(window.t("bg_err_needs_normal_rights"), warning.call_args.args[2])
+
+    def test_task_manager_button(self):
+        window = self.background_window(self.background_desktop())
+        page = window.background_page
+        self.assertTrue(page.task_manager_btn.isEnabled() or not background_page.is_windows())
+        with patch.object(background_page.winproc, "start_task_manager", create=True) as start:
+            page.task_manager_btn.setEnabled(True)
+            page.task_manager_btn.click()
+        start.assert_called_once_with()
+        with patch.object(background_page.winproc, "start_task_manager", side_effect=OSError("nope"), create=True), \
+                patch.object(background_page.QMessageBox, "warning") as warning:
+            page.open_task_manager()
+        self.assertIn("nope", warning.call_args.args[2])
 
     def test_background_page_outside_windows(self):
         window = self.checkbox_window()

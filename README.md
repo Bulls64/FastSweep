@@ -58,7 +58,9 @@ FastSweep lists the desktop programs and Microsoft Store apps installed on your 
 **Background processes** (from [CloseAllPython](https://github.com/Bulls64/CloseAllPython))
 - The **Background** page lists the 10 processes without any window that use the most memory (private working set, the Task Manager's "Memory" column), with their rank, a bar relative to the largest, PID and location, plus how many background processes there are and their total memory.
 - Helper processes started by an application that has a window (a browser's, Steam's) stay with it. Windows processes are hidden unless you check *Include Windows processes*; they are then marked "Windows".
-- The list is read in one system call that opens no process, so it works without administrator rights. The page is for looking only: nothing is closed from it.
+- The list is read in one system call that opens no process, so it works without administrator rights.
+- Check processes (or select them) to **End** them (stopped at once) or **Restart** them: FastSweep reads each one's original command line first, stops it, then starts it again with the same arguments; identical helper instances are started only once. As administrator, a process that ran with normal rights is never restarted elevated (it goes through File Explorer, which only works without arguments; otherwise FastSweep says so and leaves it running). Windows processes have a lock and can be neither ended nor restarted. Both actions are confirmed (setting shared with *Open applications*) and kept in the history; `Del` ends the checked processes.
+- A **Task Manager** button opens the Windows Task Manager.
 
 **Restore points**
 - A dedicated page lists the system restore points, newest first, with search and checkboxes.
@@ -206,7 +208,9 @@ FastSweep liste les programmes classiques et les applications Microsoft Store in
 **Processus en arrière-plan** (repris de [CloseAllPython](https://github.com/Bulls64/CloseAllPython))
 - La page **Arrière-plan** liste les 10 processus sans aucune fenêtre qui utilisent le plus de mémoire (jeu de travail privé, la colonne « Mémoire » du Gestionnaire des tâches), avec leur rang, une barre relative au plus gros, le PID et l'emplacement, ainsi que le nombre de processus en arrière-plan et leur mémoire totale.
 - Les processus annexes lancés par une application qui a une fenêtre (ceux d'un navigateur, de Steam) restent avec elle. Les processus de Windows sont masqués sauf si vous cochez *Inclure les processus de Windows* ; ils sont alors signalés « Windows ».
-- La liste est lue d'un seul appel système qui n'ouvre aucun processus : elle fonctionne sans droits administrateur. Cette page sert à consulter : rien n'est fermé depuis elle.
+- La liste est lue d'un seul appel système qui n'ouvre aucun processus : elle fonctionne sans droits administrateur.
+- Cochez des processus (ou sélectionnez-les) pour les **Terminer** (arrêtés aussitôt) ou les **Redémarrer** : FastSweep lit d'abord la ligne de commande d'origine de chacun, l'arrête, puis le relance avec les mêmes arguments ; des instances annexes identiques ne sont relancées qu'une fois. En administrateur, un processus qui tournait avec les droits normaux n'est jamais relancé en administrateur (il passe par l'Explorateur, ce qui ne marche que sans arguments ; sinon FastSweep le signale et le laisse tourner). Les processus de Windows ont un cadenas et ne peuvent être ni terminés ni redémarrés. Les deux actions sont confirmées (réglage commun avec *Applications ouvertes*) et notées dans l'historique ; `Suppr` termine les processus cochés.
+- Un bouton **Gestionnaire des tâches** ouvre celui de Windows.
 
 **Points de restauration**
 - Une page dédiée liste les points de restauration du système, du plus récent au plus ancien, avec recherche et cases à cocher.
