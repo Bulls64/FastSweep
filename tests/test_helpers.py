@@ -21,9 +21,21 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 from PySide6.QtTest import QTest
 from fastsweep import backdrop, cleanup, dialogs, glyphs, history, i18n, icons, inventory, models, system, theme, uninstall, widgets, workers
-from fastsweep import about, background_page, open_apps_page, palette, processes, restore_page, restore_points, signing, update_ui, updater
+from fastsweep import about, background_page, open_apps_page, palette, processes, restore_page, restore_points, signing, table_page, update_ui, updater
 from fastsweep import window as main_window
 from fake_windows import FakeSystem
+
+
+def windows_patch(value: bool, *modules):
+    """``is_windows`` remplacé dans ces modules et dans le socle des pages à tableau.
+
+    ``is_windows`` replaced in these modules and in the table pages' base.
+    """
+    from contextlib import ExitStack
+    stack = ExitStack()
+    for module in (*modules, table_page):
+        stack.enter_context(patch.object(module, "is_windows", return_value=value))
+    return stack
 
 
 BUILT_IN_KEY = signing.PUBLIC_KEY  # la clé réellement livrée, avant que les tests la neutralisent / the shipped key, before tests neutralize it
@@ -933,7 +945,7 @@ class HelperTests(unittest.TestCase):
     def restore_window(self, points=None):
         window = self.checkbox_window()
         points = self.sample_points() if points is None else points
-        with patch.object(restore_page, "is_windows", return_value=True), \
+        with windows_patch(True, restore_page), \
                 patch.object(restore_page, "list_restore_points", return_value=points):
             window.switch_mode("restore")
             self.wait_for_workers(window)
@@ -986,7 +998,7 @@ class HelperTests(unittest.TestCase):
                 patch.object(window, "record_history", side_effect=lambda *args: records.append(args)), \
                 patch.object(restore_page, "delete_restore_points", return_value=report) as delete, \
                 patch.object(restore_page.QMessageBox, "information") as info, \
-                patch.object(restore_page, "is_windows", return_value=True), \
+                windows_patch(True, restore_page), \
                 patch.object(restore_page, "list_restore_points", return_value=self.sample_points()[1:]):
             window.delete_current()  # touche Suppr / Del key
             self.wait_for_workers(window)
@@ -1010,13 +1022,13 @@ class HelperTests(unittest.TestCase):
     def test_restore_page_shows_load_errors_and_empty_state(self):
         window = self.checkbox_window()
         page = window.restore_page
-        with patch.object(restore_page, "is_windows", return_value=True), \
+        with windows_patch(True, restore_page), \
                 patch.object(restore_page, "list_restore_points", side_effect=RuntimeError("Accès refusé")):
             window.switch_mode("restore")
             self.wait_for_workers(window)
         self.assertTrue(page.empty_label.isVisibleTo(page))
         self.assertIn("Accès refusé", page.empty_label.text())
-        with patch.object(restore_page, "is_windows", return_value=True), \
+        with windows_patch(True, restore_page), \
                 patch.object(restore_page, "list_restore_points", return_value=[]):
             window.refresh_current()  # F5 sur cette page / F5 on this page
             self.wait_for_workers(window)
@@ -1028,7 +1040,7 @@ class HelperTests(unittest.TestCase):
         page = window.restore_page
         window._busy = True
         window.set_busy(True)
-        with patch.object(restore_page, "is_windows", return_value=True), \
+        with windows_patch(True, restore_page), \
                 patch.object(restore_page, "list_restore_points", return_value=self.sample_points()):
             window.switch_mode("restore")
             self.assertTrue(page._pending_load)
@@ -1320,7 +1332,7 @@ class HelperTests(unittest.TestCase):
         from contextlib import ExitStack
         stack = ExitStack()
         stack.enter_context(patch.object(processes, "api", system.module()))
-        for module in (open_apps_page, main_window):
+        for module in (open_apps_page, main_window, table_page):
             stack.enter_context(patch.object(module, "is_windows", return_value=True))
         self.addCleanup(stack.close)
         window = self.checkbox_window()
@@ -1338,7 +1350,7 @@ class HelperTests(unittest.TestCase):
         from contextlib import ExitStack
         stack = ExitStack()
         stack.enter_context(patch.object(processes, "api", system.module()))
-        for module in (background_page, main_window):
+        for module in (background_page, main_window, table_page):
             stack.enter_context(patch.object(module, "is_windows", return_value=True))
         self.addCleanup(stack.close)
         window = self.checkbox_window()
@@ -1484,7 +1496,7 @@ class HelperTests(unittest.TestCase):
     def test_background_page_outside_windows(self):
         window = self.checkbox_window()
         self.addCleanup(window.close)
-        with patch.object(background_page, "is_windows", return_value=False):
+        with windows_patch(False, background_page):
             window.switch_mode("background")
         self.assertEqual(window.background_page.empty_label.text(), window.t("unavailable"))
 
@@ -1558,7 +1570,7 @@ class HelperTests(unittest.TestCase):
 
         Neither the palette nor the "Open applications" page reads the real processes (on Windows, the CI).
         """
-        for module in (palette, open_apps_page):
+        for module in (palette, open_apps_page, table_page):
             patcher = patch.object(module, "is_windows", return_value=False)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -1966,7 +1978,7 @@ class HelperTests(unittest.TestCase):
                 patch.object(window, "confirm_risky", return_value=True) as confirm, \
                 patch.object(restore_page, "delete_restore_points", return_value=report) as delete, \
                 patch.object(restore_page.QMessageBox, "information"), \
-                patch.object(restore_page, "is_windows", return_value=True), \
+                windows_patch(True, restore_page), \
                 patch.object(restore_page, "list_restore_points", return_value=self.sample_points()[2:]):
             page.clean_by_rule()
             self.wait_for_workers(window)

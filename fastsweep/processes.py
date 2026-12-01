@@ -40,15 +40,26 @@ def is_protected(pid: int, exe_path: str | None) -> bool:
     return pid in SYSTEM_PIDS or exe_name(exe_path) in PROTECTED_EXECUTABLES
 
 
-class _Process:
-    """Ce que partagent fenêtres et cibles : le processus désigné (PID + heure de création).
+class _Keyed:
+    """Un processus désigné par son PID et son heure de création, jamais par un PID réutilisé.
 
-    What windows and targets share: the process they designate (PID + creation time).
+    A process designated by its PID and creation time, never by a reused PID.
     """
 
     @property
     def key(self) -> tuple[int, int]:
         return self.pid, self.created
+
+    @property
+    def display_name(self) -> str:
+        return self.description or self.app_name or f"PID {self.pid}"
+
+
+class _Process(_Keyed):
+    """Ce que partagent fenêtres et cibles : nom d'application tiré du chemin, protection.
+
+    What windows and targets share: application name taken from the path, protection.
+    """
 
     @property
     def app_name(self) -> str:
@@ -78,10 +89,6 @@ class Target(_Process):
     hwnds: list[int] = field(default_factory=list)
     description: str = ""  # FileDescription de l'exécutable / of the executable
     memory: int | None = None  # mémoire privée en octets / private memory in bytes
-
-    @property
-    def display_name(self) -> str:
-        return self.description or self.app_name or f"PID {self.pid}"
 
 
 @dataclass
@@ -191,7 +198,7 @@ BACKGROUND_LIMIT = 10
 
 
 @dataclass(frozen=True)
-class BackgroundProcess:
+class BackgroundProcess(_Keyed):
     pid: int
     name: str  # nom de l'image (« OneDrive.exe ») / image name ("OneDrive.exe")
     memory: int  # jeu de travail privé en octets / private working set in bytes
@@ -200,10 +207,6 @@ class BackgroundProcess:
     description: str = ""  # FileDescription de l'exécutable / of the executable
     created: int = 0  # heure de création : détecte un PID réutilisé / creation time: detects a reused PID
 
-    @property
-    def key(self) -> tuple[int, int]:
-        return self.pid, self.created
-
     def target(self) -> Target:
         """La cible à terminer ou redémarrer, vérifiée par son heure de création. / The target to end or restart."""
         return Target(self.pid, self.created, self.exe_path, description=self.description or self.app_name)
@@ -211,10 +214,6 @@ class BackgroundProcess:
     @property
     def app_name(self) -> str:
         return ntpath.splitext(self.name)[0] or self.name
-
-    @property
-    def display_name(self) -> str:
-        return self.description or self.app_name or f"PID {self.pid}"
 
 
 @dataclass(frozen=True)

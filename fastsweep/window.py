@@ -51,7 +51,7 @@ from .i18n import APP_NAME, STRINGS
 from .icons import application_icon
 from .inventory import display_icon_path, format_date, format_size, read_classic_apps, read_store_apps
 from .models import AppEntry, FileCandidate, RegistryCandidate
-from . import processes
+from . import processes, table_page
 from .open_apps_page import (
     SETTING_CLOSE_BEFORE_UNINSTALL,
     SETTING_CLOSE_MODE,
@@ -86,7 +86,7 @@ from .uninstall import (
     silent_uninstall_command,
     uninstall_status,
 )
-from .widgets import CheckTable, NavButton, SearchBox, SortableItem
+from .widgets import CheckTable, NavButton, SortableItem
 from .workers import SizeWorker, TaskWorker
 
 
@@ -358,11 +358,8 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self.settings_page)
         main_layout.addWidget(self.pages, 1)
 
-        search_row = self.search_row = QHBoxLayout()
-        search_row.setSpacing(8)
-        self.search = SearchBox()
-        self.search.search_changed.connect(self.populate_table)
-        search_row.addWidget(self.search, 1)
+        search_row, self.search = table_page.search_row(self.populate_table)
+        self.search_row = search_row
         self.publisher_filter = QComboBox()
         self.publisher_filter.addItem("", "")  # « Tous les éditeurs », texte posé par update_copy() / "All publishers", text set by update_copy()
         self.publisher_filter.setMinimumWidth(190)
@@ -373,11 +370,6 @@ class MainWindow(QMainWindow):
         search_row.addWidget(self.refresh_btn)
         apps_layout.addLayout(search_row)
 
-        self.card = QFrame()
-        self.card.setObjectName("card")
-        card_layout = QVBoxLayout(self.card)
-        card_layout.setContentsMargins(4, 0, 4, 4)
-        card_layout.setSpacing(0)
         self.table = CheckTable(6, self.dark, key=lambda app: app.key, primary_column=COL_NAME)
         self.table.setObjectName("appTable")
         self.table.setIconSize(QSize(24, 24))
@@ -389,12 +381,7 @@ class MainWindow(QMainWindow):
         self.table.itemSelectionChanged.connect(self.on_selection_changed)
         self.table.checks_changed.connect(self.update_check_ui)
         self.table.cellDoubleClicked.connect(self.show_details)
-        card_layout.addWidget(self.table, 1)
-        self.empty_label = QLabel()
-        self.empty_label.setObjectName("emptyState")
-        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty_label.hide()
-        card_layout.addWidget(self.empty_label, 1)
+        self.card, self.empty_label = table_page.table_card(self.table)
         apps_layout.addWidget(self.card, 1)
 
         footer = self.footer_layout = QHBoxLayout()

@@ -9,27 +9,17 @@ redémarrés. / Windows processes are shown on request but never get a box: they
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, QTimer, Qt
+from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (
-    QCheckBox,
-    QFrame,
-    QHBoxLayout,
-    QHeaderView,
-    QLabel,
-    QMessageBox,
-    QProgressBar,
-    QPushButton,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QHeaderView, QMessageBox, QProgressBar, QPushButton, QWidget
 
 from . import processes, winproc
 from .glyphs import glyph_icon
 from .icons import cached_application_icon
 from .inventory import format_size
-from .open_apps_page import SETTING_CLOSE_CONFIRM, bulleted, close_setting, error_text
+from .open_apps_page import SETTING_CLOSE_CONFIRM, close_setting, error_text
 from .system import is_windows
+from .table_page import RIGHT, TablePage, bulleted
 from .theme import colors
 from .widgets import CheckTable, InfoBar, SortableItem
 
@@ -39,27 +29,14 @@ SHARE_STEPS = 1000  # précision de la barre de mémoire / memory bar precision
 RELOAD_DELAY_MS = 800  # laisse les processus relancés apparaître / lets restarted processes show up
 
 
-class BackgroundPage(QWidget):
-    """Contenu de la page ; s'appuie sur la fenêtre principale (``host``) comme les autres pages.
+class BackgroundPage(TablePage):
+    """Contenu de la page ; socle commun dans ``TablePage``. / Page content; shared base in ``TablePage``."""
 
-    Page content; relies on the main window (``host``) like the other pages.
-    ``host`` fournit t(), dark, lang, settings, run_background(), confirm_risky() et record_history().
-    ``host`` provides t(), dark, lang, settings, run_background(), confirm_risky() and record_history().
-    """
+    TITLE_KEY, LOADING_KEY, LOAD_ERROR_KEY = "background", "bg_loading", "bg_error"
 
     def __init__(self, host):
-        super().__init__()
-        self.host = host
         self.report: processes.BackgroundReport | None = None
-        self.error = ""
-        self._loaded = False
-        self._pending_load = False
-        self._busy = False
-        self.row_height = 44  # 32 en mode compact / 32 in compact mode
-        self.build_ui()
-
-    def t(self, key: str) -> str:
-        return self.host.t(key)
+        super().__init__(host)
 
     @property
     def include_system(self) -> bool:
@@ -70,10 +47,7 @@ class BackgroundPage(QWidget):
         return list(self.report.top) if self.report and not self.error else []
 
     def build_ui(self) -> None:
-        layout = self.page_layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(16)
-
+        layout = self.new_layout()
         top_row = QHBoxLayout()
         top_row.setSpacing(8)
         self.include_system_check = QCheckBox()
@@ -93,52 +67,29 @@ class BackgroundPage(QWidget):
         self.hint_bar = InfoBar("", self.host.dark, "info")
         layout.addWidget(self.hint_bar)
 
-        self.card = QFrame()
-        self.card.setObjectName("card")
-        card_layout = QVBoxLayout(self.card)
-        card_layout.setContentsMargins(4, 0, 4, 4)
-        card_layout.setSpacing(0)
         # Clé mémorisée : PID + heure de création, jamais un PID réutilisé. / Stored key: PID + creation time, never a reused PID.
-        self.table = CheckTable(7, self.host.dark, key=lambda process: process.key, primary_column=COL_NAME)
-        self.table.setObjectName("backgroundTable")
-        self.table.setIconSize(QSize(24, 24))
-        header = self.table.horizontalHeader()
+        table = CheckTable(7, self.host.dark, key=lambda process: process.key, primary_column=COL_NAME)
+        table.setObjectName("backgroundTable")
+        header = table.horizontalHeader()
         header.setSectionResizeMode(COL_NAME, QHeaderView.ResizeMode.Interactive)
         header.resizeSection(COL_NAME, 220)
         header.setSectionResizeMode(COL_SHARE, QHeaderView.ResizeMode.Fixed)
         header.resizeSection(COL_SHARE, 120)
         header.setSectionResizeMode(COL_PATH, QHeaderView.ResizeMode.Stretch)
-        self.table.checks_changed.connect(self.update_check_ui)
-        self.table.itemSelectionChanged.connect(self.update_action_buttons)
-        card_layout.addWidget(self.table, 1)
-        self.empty_label = QLabel()
-        self.empty_label.setObjectName("emptyState")
-        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty_label.setWordWrap(True)
-        self.empty_label.hide()
-        card_layout.addWidget(self.empty_label, 1)
-        layout.addWidget(self.card, 1)
+        self.add_table_card(layout, table)
 
         # Résumé sous le tableau, comme le compteur de la page « Applications ouvertes ».
         # Summary under the table, like the counter of the "Open applications" page.
-        self.summary_label = QLabel()
-        self.summary_label.setObjectName("muted")
-        self.summary_label.setWordWrap(True)
-        layout.addWidget(self.summary_label)
+        footer = QHBoxLayout()
+        self.summary_label = self.add_muted_label(footer)
+        layout.addLayout(footer)
 
-        action_row = QHBoxLayout()
-        action_row.setSpacing(8)
-        self.status_label = QLabel()
-        self.status_label.setObjectName("muted")
-        action_row.addWidget(self.status_label, 1)
         self.restart_btn = QPushButton()
         self.restart_btn.clicked.connect(self.restart_checked)
         self.end_btn = QPushButton()
         self.end_btn.setObjectName("dangerButton")
         self.end_btn.clicked.connect(self.end_checked)
-        action_row.addWidget(self.restart_btn)
-        action_row.addWidget(self.end_btn)
-        layout.addLayout(action_row)
+        self.add_action_row(layout, self.restart_btn, self.end_btn)
         self.update_copy()
 
     # --- Textes et thème / Texts and theme ---------------------------------------------------------
@@ -155,23 +106,15 @@ class BackgroundPage(QWidget):
                             (self.restart_btn, "bg_restart"), (self.end_btn, "bg_end")):
             widget.setAccessibleName(self.t(key))
         self.hint_bar.set_text(self.t("bg_hint"))
-        self.table.setHorizontalHeaderLabels(["", "#", self.t("bg_process"), self.t("oa_memory"), self.t("bg_share"), "PID",
-                                              self.t("bg_location")])
-        self.table.horizontalHeaderItem(COL_CHECK).setToolTip(self.t("check_all"))
-        for column in (COL_RANK, COL_MEMORY, COL_PID):
-            self.table.horizontalHeaderItem(column).setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.set_header_labels(["", "#", self.t("bg_process"), self.t("oa_memory"), self.t("bg_share"), "PID",
+                                self.t("bg_location")], (COL_RANK, COL_MEMORY, COL_PID))
         self.table.setAccessibleName(self.t("background"))
-        if not self._busy:
-            self.status_label.setText(self.t("status_ready"))
+        self.ready_if_idle()
         self.populate_table()
 
     def set_compact(self, compact: bool) -> None:
-        """Lignes et icônes resserrées du mode compact de la fenêtre. / Tighter rows and icons of the window's compact mode."""
-        self.row_height = 32 if compact else 44
-        self.page_layout.setSpacing(8 if compact else 16)
+        super().set_compact(compact)
         self.hint_bar.setVisible(not compact)  # comme la phrase d'aide sous le titre / like the help line under the title
-        self.table.setIconSize(QSize(16, 16) if compact else QSize(24, 24))
-        self.table.set_compact(compact, self.row_height)
 
     def set_theme(self, dark: bool) -> None:
         c = colors(dark)
@@ -189,53 +132,27 @@ class BackgroundPage(QWidget):
         self.host.settings.setValue(SETTING_INCLUDE_SYSTEM, checked)
         self.load()
 
-    def load(self) -> None:
-        """Relit les processus ; appelé à chaque ouverture de la page (ils changent sans cesse).
+    def reader(self):
+        """Relit les processus à chaque ouverture de la page (ils changent sans cesse) ; les lignes affichées restent
+        jusqu'à l'arrivée des nouvelles.
 
-        Reads the processes again; called each time the page is opened (they keep changing).
-        Les lignes affichées restent jusqu'à l'arrivée des nouvelles. / The rows shown stay until the new ones arrive.
+        Reads the processes again each time the page is opened (they keep changing); the rows shown stay until the
+        new ones arrive.
         """
-        if not is_windows():
-            self._loaded = True
-            self.error = self.t("unavailable")
-            self.populate_table()
-            return
-        if self._busy:
-            self._pending_load = True
-            return
-        self._pending_load = False
-        self.status_label.setText(self.t("bg_loading"))
         include_system = self.include_system
-        self.host.run_background(lambda: processes.read_background(include_system), self.loaded, self.load_failed)
+        return lambda: processes.read_background(include_system)
+
+    def reset_data(self) -> None:
+        self.report = None
 
     def loaded(self, report: processes.BackgroundReport) -> None:
-        self._loaded = True
-        self.error = ""
         self.report = report
         self.table.checked &= {process.key for process in report.top if not process.protected}  # encore là / still there
-        self.populate_table()
-        self.status_label.setText(self.t("status_ready"))
+        self.finish_load()
 
-    def load_failed(self, error: str) -> None:
-        self._loaded = True
-        self.report = None
-        self.table.checked.clear()
-        self.error = self.t("bg_error").format(error=error.strip()[:400])
-        self.populate_table()
-        self.status_label.setText(self.t("status_ready"))
-
-    def set_busy(self, busy: bool) -> None:
-        self._busy = busy
-        self.refresh_btn.setEnabled(not busy)
+    def enable_controls(self, busy: bool) -> None:
+        super().enable_controls(busy)
         self.include_system_check.setEnabled(not busy)
-        self.update_action_buttons()
-        if busy:
-            self.status_label.setText(self.t("busy"))
-            return
-        if self.status_label.text() == self.t("busy"):
-            self.status_label.setText(self.t("status_ready"))
-        if self._pending_load:
-            QTimer.singleShot(0, self.load)
 
     # --- Tableau / Table ---------------------------------------------------------------------------
 
@@ -371,11 +288,6 @@ class BackgroundPage(QWidget):
             return self.t("bg_protected_tip")
         return error_text(self.t, result.error_key, result.detail)
 
-    def action_failed(self, error: str) -> None:
-        self.status_label.setText(error[:180])
-        QMessageBox.critical(self, self.t("background"), error)
-        self.load()
-
 
 def share_bar(memory: int, largest: int) -> QWidget:
     """Barre de mémoire relative au plus gros processus, centrée dans sa cellule. / Memory bar relative to the largest process."""
@@ -393,6 +305,5 @@ def share_bar(memory: int, largest: int) -> QWidget:
 
 def table_item(text: str, right: bool = False) -> SortableItem:
     item = SortableItem(text)
-    horizontal = Qt.AlignmentFlag.AlignRight if right else Qt.AlignmentFlag.AlignLeft
-    item.setTextAlignment(horizontal | Qt.AlignmentFlag.AlignVCenter)
+    item.setTextAlignment(RIGHT if right else Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
     return item

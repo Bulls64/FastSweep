@@ -4,11 +4,10 @@
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, QTimer, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QButtonGroup,
     QDialog,
-    QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -17,7 +16,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QSpinBox,
-    QVBoxLayout,
     QWidget,
 )
 
@@ -33,14 +31,14 @@ from .restore_points import (
     select_by_rule,
 )
 from .system import is_admin, is_windows
+from .table_page import RIGHT, TablePage, bulleted
 from .theme import colors
 from .uninstall import MANUAL_RESTORE_DESCRIPTION, create_restore_point
-from .widgets import CheckTable, InfoBar, SearchBox, SelectionDelegate, SortableItem
+from .widgets import CheckTable, InfoBar, SelectionDelegate, SortableItem
 
 # Colonnes du tableau ; la première porte les cases à cocher (ou le cadenas du point protégé).
 # Table columns; the first one holds the checkboxes (or the protected point's lock).
 COL_CHECK, COL_DATE, COL_DESCRIPTION, COL_TYPE, COL_SEQUENCE, COL_STATUS = range(6)
-MAX_LISTED = 12  # points énumérés dans la confirmation / points listed in the confirmation
 
 
 def format_point_date(point: RestorePoint) -> str:
@@ -128,97 +126,49 @@ class RestoreRuleDialog(FluentDialog):
         self.apply_button.setEnabled(bool(count))
 
 
-class RestorePointsPage(QWidget):
-    """Contenu de la page, affiché à la place de la liste d'applications ; s'appuie sur la fenêtre principale (``host``).
+class RestorePointsPage(TablePage):
+    """Contenu de la page ; socle commun dans ``TablePage``. / Page content; shared base in ``TablePage``."""
 
-    Page content, shown instead of the application list; relies on the main window (``host``).
-    ``host`` fournit t(), dark, run_background(), confirm_risky() et record_history().
-    ``host`` provides t(), dark, run_background(), confirm_risky() and record_history().
-    """
+    TITLE_KEY, LOADING_KEY, LOAD_ERROR_KEY = "restore_points", "rp_loading", "rp_load_error"
+    ICON_SIZE = 16
 
     def __init__(self, host):
-        super().__init__()
-        self.host = host
         self.points: list[RestorePoint] = []
         self._protected: set[int] = set()
-        self._loaded = False
-        self._pending_load = False
-        self._busy = False
-        self.error = ""
-        self.row_height = 44  # 32 en mode compact / 32 in compact mode
-        self.build_ui()
-
-    def t(self, key: str) -> str:
-        return self.host.t(key)
+        super().__init__(host)
 
     def build_ui(self) -> None:
-        layout = self.page_layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(16)
-
-        search_row = QHBoxLayout()
-        search_row.setSpacing(8)
-        self.search = SearchBox()
-        self.search.search_changed.connect(self.populate_table)
-        search_row.addWidget(self.search, 1)
+        layout = self.new_layout()
         self.create_btn = QPushButton()
         self.create_btn.clicked.connect(self.create_point)
         self.rule_btn = QPushButton()
         self.rule_btn.clicked.connect(self.clean_by_rule)
-        search_row.addWidget(self.rule_btn)
         self.refresh_btn = QPushButton()
         self.refresh_btn.clicked.connect(self.load)
-        search_row.addWidget(self.create_btn)
-        search_row.addWidget(self.refresh_btn)
-        layout.addLayout(search_row)
+        self.add_search_row(layout, self.rule_btn, self.create_btn, self.refresh_btn)
 
         self.info_bar = InfoBar("", self.host.dark, "info")
         layout.addWidget(self.info_bar)
         self.admin_bar = InfoBar("", self.host.dark, "warning")
         layout.addWidget(self.admin_bar)
 
-        self.card = QFrame()
-        self.card.setObjectName("card")
-        card_layout = QVBoxLayout(self.card)
-        card_layout.setContentsMargins(4, 0, 4, 4)
-        card_layout.setSpacing(0)
         # Clé mémorisée : le numéro de séquence ; le point protégé n'a pas de case. / Stored key: the sequence number; no box for the protected point.
-        self.table = CheckTable(6, self.host.dark, key=lambda point: point.sequence, primary_column=COL_DESCRIPTION)
-        self.table.setObjectName("restoreTable")
-        self.table.setIconSize(QSize(16, 16))
-        header = self.table.horizontalHeader()
+        table = CheckTable(6, self.host.dark, key=lambda point: point.sequence, primary_column=COL_DESCRIPTION)
+        table.setObjectName("restoreTable")
+        header = table.horizontalHeader()
         header.setSectionResizeMode(COL_DESCRIPTION, QHeaderView.ResizeMode.Stretch)
         header.setSortIndicator(COL_DATE, Qt.SortOrder.DescendingOrder)  # le plus récent en haut / newest on top
-        self.table.setSortingEnabled(True)
-        self.table.checks_changed.connect(self.update_check_ui)
-        self.table.itemSelectionChanged.connect(self.update_action_buttons)
-        card_layout.addWidget(self.table, 1)
-        self.empty_label = QLabel()
-        self.empty_label.setObjectName("emptyState")
-        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty_label.setWordWrap(True)
-        self.empty_label.hide()
-        card_layout.addWidget(self.empty_label, 1)
-        layout.addWidget(self.card, 1)
+        table.setSortingEnabled(True)
+        self.add_table_card(layout, table)
 
         footer = QHBoxLayout()
-        self.count_label = QLabel()
-        self.count_label.setObjectName("muted")
-        footer.addWidget(self.count_label)
-        footer.addStretch(1)
+        self.count_label = self.add_muted_label(footer, word_wrap=False)
         layout.addLayout(footer)
 
-        action_row = QHBoxLayout()
-        action_row.setSpacing(8)
-        self.status_label = QLabel()
-        self.status_label.setObjectName("muted")
-        action_row.addWidget(self.status_label)
-        action_row.addStretch(1)
         self.delete_btn = QPushButton()
         self.delete_btn.setObjectName("dangerButton")
         self.delete_btn.clicked.connect(self.delete_checked)
-        action_row.addWidget(self.delete_btn)
-        layout.addLayout(action_row)
+        self.add_action_row(layout, self.delete_btn)
         self.update_copy()
 
     # --- Textes et thème / Texts and theme ---------------------------------------------------------
@@ -233,25 +183,15 @@ class RestorePointsPage(QWidget):
         self.info_bar.set_text(self.t("rp_info"))
         self.admin_bar.set_text(self.t("rp_admin"))
         self.admin_bar.setVisible(not is_admin())
-        self.table.setHorizontalHeaderLabels(["", self.t("rp_date"), self.t("rp_description"), self.t("rp_type"),
-                                              self.t("rp_sequence"), self.t("rp_status")])
-        self.table.horizontalHeaderItem(COL_CHECK).setToolTip(self.t("check_all"))
-        self.table.horizontalHeaderItem(COL_SEQUENCE).setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.set_header_labels(["", self.t("rp_date"), self.t("rp_description"), self.t("rp_type"),
+                                self.t("rp_sequence"), self.t("rp_status")], (COL_SEQUENCE,))
         self.table.setAccessibleName(self.t("restore_points"))
         self.delete_btn.setAccessibleName(self.t("rp_delete"))
-        if not self._busy:
-            self.status_label.setText(self.t("status_ready"))
+        self.ready_if_idle()
         if self._loaded:
             self.populate_table()  # dates, types et statut traduits / translated dates, types and status
         else:
             self.update_check_ui()
-
-    def set_compact(self, compact: bool) -> None:
-        """Lignes et icônes resserrées du mode compact de la fenêtre. / Tighter rows and icons of the window's compact mode."""
-        self.row_height = 32 if compact else 44
-        self.page_layout.setSpacing(8 if compact else 16)
-        self.table.setIconSize(QSize(16, 16) if compact else QSize(16, 16))
-        self.table.set_compact(compact, self.row_height)
 
     def set_theme(self, dark: bool) -> None:
         c = colors(dark)
@@ -278,49 +218,22 @@ class RestorePointsPage(QWidget):
         if not self._loaded:
             self.load()
 
-    def load(self) -> None:
-        if not is_windows():
-            self._loaded = True
-            self.error = self.t("unavailable")
-            self.populate_table()
-            return
-        if self._busy:  # une autre opération est en cours : charger dès qu'elle se termine / another task runs: load when it ends
-            self._pending_load = True
-            return
-        self._pending_load = False
-        self.status_label.setText(self.t("rp_loading"))
-        self.host.run_background(list_restore_points, self.loaded, self.load_failed)
+    def reader(self):
+        return list_restore_points
+
+    def reset_data(self) -> None:
+        self.points, self._protected = [], set()
 
     def loaded(self, points: list[RestorePoint]) -> None:
-        self._loaded = True
-        self.error = ""
         self.points = sorted(points, key=lambda point: point.sequence, reverse=True)  # du plus récent au plus ancien / newest first
         self._protected = protected_sequences(self.points)
         # Ne garder cochés que les points encore présents et supprimables. / Keep only points still present and deletable.
         self.table.checked &= {point.sequence for point in self.points} - self._protected
-        self.populate_table()
-        self.status_label.setText(self.t("status_ready"))
+        self.finish_load()
 
-    def load_failed(self, error: str) -> None:
-        self._loaded = True
-        self.points, self._protected = [], set()
-        self.table.checked.clear()
-        self.error = self.t("rp_load_error").format(error=error.strip()[:400])
-        self.populate_table()
-        self.status_label.setText(self.t("status_ready"))
-
-    def set_busy(self, busy: bool) -> None:
-        self._busy = busy
-        self.refresh_btn.setEnabled(not busy)
+    def enable_controls(self, busy: bool) -> None:
+        super().enable_controls(busy)
         self.create_btn.setEnabled(not busy and is_windows())
-        self.update_action_buttons()
-        if busy:
-            self.status_label.setText(self.t("busy"))
-            return
-        if self.status_label.text() == self.t("busy"):  # le rappel de la tâche peut le remplacer / the task's callback may replace it
-            self.status_label.setText(self.t("status_ready"))
-        if self._pending_load:
-            QTimer.singleShot(0, self.load)  # après le rappel de la tâche finie / after the finished task's callback
 
     # --- Tableau / Table ---------------------------------------------------------------------------
 
@@ -360,7 +273,7 @@ class RestorePointsPage(QWidget):
                 description_item.setToolTip(description)
                 sequence_item = SortableItem(str(point.sequence))
                 sequence_item.setData(Qt.ItemDataRole.UserRole + 1, point.sequence)
-                sequence_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                sequence_item.setTextAlignment(RIGHT)
                 status_item = SortableItem(self.t("rp_protected") if protected else "")
                 if protected:
                     status_item.setToolTip(self.t("rp_protected_tip"))
@@ -368,11 +281,7 @@ class RestorePointsPage(QWidget):
                                             sequence_item, status_item)):
                     self.table.setItem(row, col, item)
                 self.table.setRowHeight(row, self.row_height)
-            if self.error:
-                self.empty_label.setText(self.error)
-            else:
-                self.empty_label.setText(self.t("rp_no_match") if self.points else self.t("rp_empty"))
-            self.empty_label.setVisible(not visible and self._loaded)
+            self.show_empty_state(len(visible), bool(self.points), "rp_no_match", "rp_empty")
 
     def checked_points(self) -> list[RestorePoint]:
         """Points cochés, y compris ceux masqués par la recherche ; jamais le plus récent.
@@ -430,10 +339,8 @@ class RestorePointsPage(QWidget):
 
         Confirmation then deletion; the backend refuses the most recent one anyway.
         """
-        listed = "\n".join(f"• {format_point_date(point)} — {point.description or self.t('rp_no_description')}"
-                           for point in points[:MAX_LISTED])
-        if len(points) > MAX_LISTED:
-            listed += f"\n… (+{len(points) - MAX_LISTED})"
+        listed = bulleted([f"{format_point_date(point)} — {point.description or self.t('rp_no_description')}"
+                           for point in points])
         prompt = self.t("rp_confirm").format(count=len(points)) + "\n\n" + listed
         if not self.host.confirm_risky(self.t("rp_confirm_title"), prompt):
             return
@@ -449,8 +356,8 @@ class RestorePointsPage(QWidget):
                                      {"sequence": point.sequence, "created": format_point_date(point), "error": error})
         lines = [self.t("rp_deleted").format(count=len(report.deleted))]
         if report.errors:
-            lines.append(self.t("rp_errors").format(count=len(report.errors), errors="\n".join(
-                f"• {point.description or point.sequence}: {error}" for point, error in report.errors[:MAX_LISTED])))
+            lines.append(self.t("rp_errors").format(count=len(report.errors), errors=bulleted(
+                [f"{point.description or point.sequence}: {error}" for point, error in report.errors])))
         if report.protected:
             lines.append(self.t("rp_kept_newest"))
         if report.missing:
@@ -479,9 +386,4 @@ class RestorePointsPage(QWidget):
             QMessageBox.information(self, self.t("restore_points"), self.t("rp_created"))
         else:
             QMessageBox.critical(self, self.t("restore_points"), self.t("rp_create_failed").format(error=detail or "—"))
-        self.load()
-
-    def action_failed(self, error: str) -> None:
-        self.status_label.setText(error[:180])
-        QMessageBox.critical(self, self.t("restore_points"), error)
         self.load()

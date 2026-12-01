@@ -6,20 +6,20 @@ File Explorer.
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, QTimer, Qt
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtCore import QTimer, Qt
+from PySide6.QtWidgets import QHBoxLayout, QHeaderView, QMessageBox, QPushButton
 
 from . import processes
 from .glyphs import glyph_icon
 from .icons import cached_application_icon
 from .inventory import format_size
 from .system import is_windows
+from .table_page import RIGHT, TablePage, bulleted
 from .theme import colors
-from .widgets import CheckTable, InfoBar, SearchBox, SortableItem
+from .widgets import CheckTable, InfoBar, SortableItem
 
 # Colonnes du tableau ; la première porte les cases à cocher. / Table columns; the first one holds the checkboxes.
 COL_CHECK, COL_NAME, COL_WINDOWS, COL_MEMORY, COL_PID = range(5)
-MAX_LISTED = 12  # applications énumérées dans un message / applications listed in a message
 
 # Réglages (page Réglages) et valeurs par défaut. / Settings (Settings page) and default values.
 SETTING_CLOSE_MODE = "close_mode"  # « force » (instantané) ou « graceful » / "force" (instant) or "graceful"
@@ -43,13 +43,6 @@ def close_setting(settings, key: str):
     return value
 
 
-def bulleted(names: list[str]) -> str:
-    lines = [f"• {name}" for name in names[:MAX_LISTED]]
-    if len(names) > MAX_LISTED:
-        lines.append(f"… (+{len(names) - MAX_LISTED})")
-    return "\n".join(lines)
-
-
 def error_text(t, key: str | None, detail: str = "") -> str:
     """Message lisible pour une clé d'erreur de ``processes``. / Readable message for a ``processes`` error key."""
     if key in ERROR_KEYS:
@@ -57,100 +50,51 @@ def error_text(t, key: str | None, detail: str = "") -> str:
     return detail or key or "—"
 
 
-class OpenAppsPage(QWidget):
-    """Contenu de la page ; s'appuie sur la fenêtre principale (``host``), comme la page des points de restauration.
+class OpenAppsPage(TablePage):
+    """Contenu de la page ; socle commun dans ``TablePage``. / Page content; shared base in ``TablePage``."""
 
-    Page content; relies on the main window (``host``), like the restore points page.
-    ``host`` fournit t(), dark, lang, settings, run_background(), confirm_risky() et record_history().
-    ``host`` provides t(), dark, lang, settings, run_background(), confirm_risky() and record_history().
-    """
+    TITLE_KEY, LOADING_KEY, LOAD_ERROR_KEY = "open_apps", "oa_loading", "oa_load_error"
 
     def __init__(self, host):
-        super().__init__()
-        self.host = host
         self.apps: list[processes.Target] = []
         self.protected_count = 0
-        self._loaded = False
-        self._pending_load = False
-        self._busy = False
-        self.error = ""
-        self.row_height = 44  # 32 en mode compact / 32 in compact mode
         self.reveal_key: tuple | None = None  # application à sélectionner (palette) / application to select (palette)
-        self.build_ui()
-
-    def t(self, key: str) -> str:
-        return self.host.t(key)
+        super().__init__(host)
 
     def build_ui(self) -> None:
-        layout = self.page_layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(16)
-
-        search_row = QHBoxLayout()
-        search_row.setSpacing(8)
-        self.search = SearchBox()
-        self.search.search_changed.connect(self.populate_table)
-        search_row.addWidget(self.search, 1)
+        layout = self.new_layout()
         self.explorer_windows_btn = QPushButton()
         self.explorer_windows_btn.clicked.connect(self.close_explorer_windows)
         self.restart_explorer_btn = QPushButton()
         self.restart_explorer_btn.clicked.connect(self.restart_explorer)
         self.refresh_btn = QPushButton()
         self.refresh_btn.clicked.connect(self.load)
-        for button in (self.explorer_windows_btn, self.restart_explorer_btn, self.refresh_btn):
-            search_row.addWidget(button)
-        layout.addLayout(search_row)
+        self.add_search_row(layout, self.explorer_windows_btn, self.restart_explorer_btn, self.refresh_btn)
 
         self.mode_bar = InfoBar("", self.host.dark, "warning")
         layout.addWidget(self.mode_bar)
 
-        self.card = QFrame()
-        self.card.setObjectName("card")
-        card_layout = QVBoxLayout(self.card)
-        card_layout.setContentsMargins(4, 0, 4, 4)
-        card_layout.setSpacing(0)
         # Clé mémorisée : PID + heure de création, jamais un PID réutilisé. / Stored key: PID + creation time, never a reused PID.
-        self.table = CheckTable(5, self.host.dark, key=lambda target: target.key, primary_column=COL_NAME)
-        self.table.setObjectName("openAppsTable")
-        self.table.setIconSize(QSize(24, 24))
-        header = self.table.horizontalHeader()
+        table = CheckTable(5, self.host.dark, key=lambda target: target.key, primary_column=COL_NAME)
+        table.setObjectName("openAppsTable")
+        header = table.horizontalHeader()
         header.setSectionResizeMode(COL_NAME, QHeaderView.ResizeMode.Interactive)
         header.resizeSection(COL_NAME, 260)
         header.setSectionResizeMode(COL_WINDOWS, QHeaderView.ResizeMode.Stretch)
         header.setSortIndicator(COL_NAME, Qt.SortOrder.AscendingOrder)
-        self.table.setSortingEnabled(True)
-        self.table.checks_changed.connect(self.update_check_ui)
-        self.table.itemSelectionChanged.connect(self.update_action_buttons)
-        card_layout.addWidget(self.table, 1)
-        self.empty_label = QLabel()
-        self.empty_label.setObjectName("emptyState")
-        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty_label.setWordWrap(True)
-        self.empty_label.hide()
-        card_layout.addWidget(self.empty_label, 1)
-        layout.addWidget(self.card, 1)
+        table.setSortingEnabled(True)
+        self.add_table_card(layout, table)
 
         footer = QHBoxLayout()
-        self.count_label = QLabel()
-        self.count_label.setObjectName("muted")
-        self.count_label.setWordWrap(True)
-        footer.addWidget(self.count_label, 1)
+        self.count_label = self.add_muted_label(footer)
         layout.addLayout(footer)
 
-        action_row = QHBoxLayout()
-        action_row.setSpacing(8)
-        self.status_label = QLabel()
-        self.status_label.setObjectName("muted")
-        action_row.addWidget(self.status_label)
-        action_row.addStretch(1)
         self.close_all_btn = QPushButton()
         self.close_all_btn.clicked.connect(self.close_all)
         self.close_btn = QPushButton()
         self.close_btn.setObjectName("dangerButton")
         self.close_btn.clicked.connect(self.close_checked)
-        action_row.addWidget(self.close_all_btn)
-        action_row.addWidget(self.close_btn)
-        layout.addLayout(action_row)
+        self.add_action_row(layout, self.close_all_btn, self.close_btn)
         self.update_copy()
 
     # --- Textes et thème / Texts and theme ---------------------------------------------------------
@@ -170,27 +114,17 @@ class OpenAppsPage(QWidget):
         self.close_all_btn.setText(self.t("oa_close_all"))
         self.close_all_btn.setToolTip(self.t("oa_close_all_tip"))
         self.mode_bar.set_text(self.t("oa_force_warning" if self.force_mode else "oa_graceful_info"))
-        self.table.setHorizontalHeaderLabels(["", self.t("oa_application"), self.t("oa_windows"), self.t("oa_memory"), "PID"])
-        self.table.horizontalHeaderItem(COL_CHECK).setToolTip(self.t("check_all"))
-        for column in (COL_MEMORY, COL_PID):
-            self.table.horizontalHeaderItem(column).setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.set_header_labels(["", self.t("oa_application"), self.t("oa_windows"), self.t("oa_memory"), "PID"],
+                               (COL_MEMORY, COL_PID))
         self.table.setAccessibleName(self.t("open_apps"))
         for widget, key in ((self.explorer_windows_btn, "oa_explorer_windows"), (self.restart_explorer_btn, "oa_restart_explorer"),
                             (self.refresh_btn, "refresh"), (self.close_all_btn, "oa_close_all"), (self.close_btn, "oa_close")):
             widget.setAccessibleName(self.t(key))
-        if not self._busy:
-            self.status_label.setText(self.t("status_ready"))
+        self.ready_if_idle()
         if self._loaded:
             self.populate_table()
         else:
             self.update_check_ui()
-
-    def set_compact(self, compact: bool) -> None:
-        """Lignes et icônes resserrées du mode compact de la fenêtre. / Tighter rows and icons of the window's compact mode."""
-        self.row_height = 32 if compact else 44
-        self.page_layout.setSpacing(8 if compact else 16)
-        self.table.setIconSize(QSize(16, 16) if compact else QSize(24, 24))
-        self.table.set_compact(compact, self.row_height)
 
     def set_theme(self, dark: bool) -> None:
         c = colors(dark)
@@ -205,53 +139,26 @@ class OpenAppsPage(QWidget):
 
     # --- Chargement / Loading ----------------------------------------------------------------------
 
-    def load(self) -> None:
-        """Relit les fenêtres ouvertes ; appelé à chaque ouverture de la page (elles changent sans cesse).
+    def reader(self):
+        """Relit les fenêtres ouvertes à chaque ouverture de la page (elles changent sans cesse).
 
-        Reads the open windows again; called each time the page is opened (they keep changing).
+        Reads the open windows again each time the page is opened (they keep changing).
         """
-        if not is_windows():
-            self._loaded = True
-            self.error = self.t("unavailable")
-            self.populate_table()
-            return
-        if self._busy:
-            self._pending_load = True
-            return
-        self._pending_load = False
-        self.status_label.setText(self.t("oa_loading"))
-        self.host.run_background(processes.open_applications, self.loaded, self.load_failed)
+        return processes.open_applications
+
+    def reset_data(self) -> None:
+        self.apps, self.protected_count = [], 0
 
     def loaded(self, result: tuple[list[processes.Target], int]) -> None:
-        self._loaded = True
-        self.error = ""
         self.apps, self.protected_count = result
         self.table.checked &= {target.key for target in self.apps}  # seules les applications encore ouvertes / still open only
-        self.populate_table()
+        self.finish_load()
         self.reveal_key = None  # sélectionnée si elle est encore ouverte / selected if still open
-        self.status_label.setText(self.t("status_ready"))
 
-    def load_failed(self, error: str) -> None:
-        self._loaded = True
-        self.apps, self.protected_count = [], 0
-        self.table.checked.clear()
-        self.error = self.t("oa_load_error").format(error=error.strip()[:400])
-        self.populate_table()
-        self.status_label.setText(self.t("status_ready"))
-
-    def set_busy(self, busy: bool) -> None:
-        self._busy = busy
-        self.refresh_btn.setEnabled(not busy)
+    def enable_controls(self, busy: bool) -> None:
+        super().enable_controls(busy)
         self.explorer_windows_btn.setEnabled(not busy and is_windows())
         self.restart_explorer_btn.setEnabled(not busy and is_windows())
-        self.update_action_buttons()
-        if busy:
-            self.status_label.setText(self.t("busy"))
-            return
-        if self.status_label.text() == self.t("busy"):
-            self.status_label.setText(self.t("status_ready"))
-        if self._pending_load:
-            QTimer.singleShot(0, self.load)
 
     # --- Tableau / Table ---------------------------------------------------------------------------
 
@@ -280,15 +187,11 @@ class OpenAppsPage(QWidget):
                 pid_item = SortableItem(str(target.pid))
                 pid_item.setData(Qt.ItemDataRole.UserRole + 1, target.pid)
                 for item in (memory_item, pid_item):
-                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                    item.setTextAlignment(RIGHT)
                 for col, item in enumerate((check_item, name_item, windows_item, memory_item, pid_item)):
                     self.table.setItem(row, col, item)
                 self.table.setRowHeight(row, self.row_height)
-            if self.error:
-                self.empty_label.setText(self.error)
-            else:
-                self.empty_label.setText(self.t("oa_no_match") if self.apps else self.t("oa_empty"))
-            self.empty_label.setVisible(not visible and self._loaded)
+            self.show_empty_state(len(visible), bool(self.apps), "oa_no_match", "oa_empty")
         if self.reveal_key is not None:
             row = next((row for row, target in enumerate(visible) if target.key == self.reveal_key), None)
             if row is not None:
@@ -385,11 +288,6 @@ class OpenAppsPage(QWidget):
         """
         prompt = self.t("oa_still_running").format(count=len(survivors)) + "\n\n" + bulleted([t.display_name for t in survivors])
         return self.host.confirm_risky(self.t("open_apps"), prompt)
-
-    def action_failed(self, error: str) -> None:
-        self.status_label.setText(error[:180])
-        QMessageBox.critical(self, self.t("open_apps"), error)
-        self.load()
 
     # --- Explorateur / File Explorer -----------------------------------------------------------------
 
