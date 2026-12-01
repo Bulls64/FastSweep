@@ -494,11 +494,11 @@ def launch_plan(target: Target) -> Launch:
         raise ProcessError("restart_no_path")
     command = api.command_line(target.pid) or f'"{target.exe_path}"'
     unelevated = False
-    if api.is_admin() and api.is_elevated(target.pid) is False:
-        # Ne jamais relancer en administrateur un processus qui tournait avec les droits normaux. L'Explorateur le
-        # relance sans élévation, mais sans arguments : refusé s'il en avait.
-        # Never restart as administrator a process that ran with normal rights. Explorer restarts it unelevated, but
-        # without arguments: refused if it had some.
+    if api.is_admin() and api.is_elevated(target.pid) is not True:
+        # Ne jamais relancer en administrateur un processus qui tournait avec les droits normaux, ni un processus dont
+        # les droits sont illisibles. L'Explorateur le relance sans élévation, mais sans arguments : refusé s'il en avait.
+        # Never restart as administrator a process that ran with normal rights, nor one whose rights cannot be read.
+        # Explorer restarts it unelevated, but without arguments: refused if it had some.
         if command_arguments(command):
             raise ProcessError("restart_needs_normal_rights")
         unelevated = True
@@ -533,7 +533,7 @@ def restart_processes(targets: list[Target]) -> list[Result]:
                 if plan.unelevated:
                     api.start_unelevated(plan.exe_path)
                 else:
-                    api.start_command(plan.command, plan.cwd)
+                    api.start_command(plan.command, plan.cwd, plan.exe_path)
             except OSError as exc:
                 results.append(Result(result.target, FAILED, "restart_failed", str(exc)))
                 continue

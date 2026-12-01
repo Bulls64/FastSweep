@@ -120,7 +120,7 @@ class FakeSystem:
 
         mod.command_line = lambda pid: system.command_lines.get(pid)
         mod.is_elevated = lambda pid: system.elevated.get(pid)
-        mod.start_command = lambda command, cwd: start("command", command, cwd)
+        mod.start_command = lambda command, cwd, exe: start("command", command, cwd, exe)
         mod.start_unelevated = lambda exe: start("unelevated", exe)
         mod.start_explorer = system.start_explorer
         mod.top_level_windows = top_level_windows

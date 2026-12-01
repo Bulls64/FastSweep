@@ -450,8 +450,10 @@ class RestartTests(unittest.TestCase):
         self.assertEqual([r.status for r in results], [processes.RESTARTED] * 3)
         self.assertEqual(sorted(pid for pid, _ in self.system.terminated), [300, 301, 302])
         self.assertEqual(self.system.started, [
-            ("command", '"C:\\Program Files\\Steam\\steam.exe" -silent', r"C:\Program Files\Steam"),
-            ("command", '"C:\\Program Files\\Steam\\steamwebhelper.exe" -lang=fr', r"C:\Program Files\Steam")])
+            ("command", '"C:\\Program Files\\Steam\\steam.exe" -silent', r"C:\Program Files\Steam",
+             r"C:\Program Files\Steam\steam.exe"),
+            ("command", '"C:\\Program Files\\Steam\\steamwebhelper.exe" -lang=fr', r"C:\Program Files\Steam",
+             r"C:\Program Files\Steam\steamwebhelper.exe")])
         # Arrêté avant d'être relancé / stopped before being started again
         self.assertLess(self.system.calls.index(("terminate", 300)),
                         self.system.calls.index(("start", self.system.command_lines[300])))
@@ -480,7 +482,24 @@ class RestartTests(unittest.TestCase):
         self.assertEqual(by_pid[400].status, processes.RESTARTED)
         self.assertNotIn(300, [pid for pid, _ in self.system.terminated])
         self.assertIn(("unelevated", r"C:\Tools\agent.exe"), self.system.started)  # par l'Explorateur / through Explorer
-        self.assertIn(("command", self.system.command_lines[301], r"C:\Program Files\Steam"), self.system.started)
+        self.assertIn(("command", self.system.command_lines[301], r"C:\Program Files\Steam",
+                       self.system.processes[301]["path"]), self.system.started)
+
+    def test_as_administrator_unknown_rights_are_treated_as_normal_rights(self):
+        # Droits illisibles : jamais relancé en administrateur. / Unreadable rights: never restarted as administrator.
+        self.system.admin = True
+        self.system.add_process(400, r"C:\Tools\agent.exe", created=40)
+        results = processes.restart_processes([self.target(300), self.target(400)])
+        by_pid = {r.target.pid: r for r in results}
+        self.assertEqual(by_pid[300].error_key, "restart_needs_normal_rights")
+        self.assertEqual(self.system.started, [("unelevated", r"C:\Tools\agent.exe")])
+
+    def test_the_program_started_is_the_one_windows_reports(self):
+        # Ligne de commande réécrite ou chemin sans guillemets : seul le fichier de Windows est lancé.
+        # Rewritten command line or unquoted path: only the file Windows reports is started.
+        self.system.command_lines[300] = r"C:\Program Files\Steam\steam.exe -silent"
+        processes.restart_processes([self.target(300)])
+        self.assertEqual(self.system.started[0][3], r"C:\Program Files\Steam\steam.exe")
 
     def test_start_failure_and_vanished_process(self):
         self.system.start_error = OSError("blocked by policy")

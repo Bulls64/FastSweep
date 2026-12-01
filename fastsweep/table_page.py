@@ -7,10 +7,10 @@ row, background loading, busy state and compact mode.
 from __future__ import annotations
 
 from PySide6.QtCore import QSize, QTimer, Qt
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from .system import is_windows
-from .widgets import SearchBox
+from .widgets import MessageBox, SearchBox
 
 MAX_LISTED = 12  # éléments énumérés dans un message / items listed in a message
 ROW_HEIGHT, COMPACT_ROW_HEIGHT = 44, 32
@@ -198,7 +198,7 @@ class TablePage(QWidget):
 
     def action_failed(self, error: str) -> None:
         self.status_label.setText(error[:180])
-        QMessageBox.critical(self, self.t(self.TITLE_KEY), error)
+        MessageBox.critical(self, self.t(self.TITLE_KEY), error)
         self.load()
 
     # --- Tableau / Table ---------------------------------------------------------------------------

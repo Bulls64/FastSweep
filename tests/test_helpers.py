@@ -18,7 +18,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 from PySide6.QtTest import QTest
 from fastsweep import backdrop, cleanup, dialogs, glyphs, history, i18n, icons, inventory, models, system, theme, uninstall, widgets, workers
 from fastsweep import about, background_page, open_apps_page, palette, processes, restore_page, restore_points, signing, table_page, update_ui, updater
@@ -748,8 +748,8 @@ class HelperTests(unittest.TestCase):
         for name in ("Alpha", "Charlie"):
             window.table.item(self.row_of(window, name), main_window.COL_CHECK).setCheckState(Qt.CheckState.Checked)
         prompts = []
-        with patch.object(main_window.QMessageBox, "question",
-                          side_effect=lambda *args: prompts.append(args[2]) or main_window.QMessageBox.StandardButton.No):
+        with patch.object(main_window.MessageBox, "question",
+                          side_effect=lambda *args: prompts.append(args[2]) or main_window.MessageBox.StandardButton.No):
             window.uninstall_selection()
         self.assertEqual(len(prompts), 1)
         self.assertIn("Alpha", prompts[0])
@@ -997,7 +997,7 @@ class HelperTests(unittest.TestCase):
         with patch.object(window, "confirm_risky", side_effect=lambda title, text: prompts.append(text) or True), \
                 patch.object(window, "record_history", side_effect=lambda *args: records.append(args)), \
                 patch.object(restore_page, "delete_restore_points", return_value=report) as delete, \
-                patch.object(restore_page.QMessageBox, "information") as info, \
+                patch.object(restore_page.MessageBox, "information") as info, \
                 windows_patch(True, restore_page), \
                 patch.object(restore_page, "list_restore_points", return_value=self.sample_points()[1:]):
             window.delete_current()  # touche Suppr / Del key
@@ -1105,7 +1105,7 @@ class HelperTests(unittest.TestCase):
         window = self.checkbox_window()
         window._busy = True
         with patch.object(main_window, "relaunch_as_admin") as relaunch, \
-                patch.object(main_window.QMessageBox, "information") as info:
+                patch.object(main_window.MessageBox, "information") as info:
             window.elevate_application()
         relaunch.assert_not_called()
         info.assert_called_once()
@@ -1252,7 +1252,7 @@ class HelperTests(unittest.TestCase):
         app.hive = 1
         with patch.object(main_window, "registry_key_exists", return_value=False), \
                 patch.object(window, "scan_leftovers") as scan, \
-                patch.object(main_window.QMessageBox, "question") as question:
+                patch.object(main_window.MessageBox, "question") as question:
             window.after_inventory_refresh(app, {"exit_code": 0})
             question.assert_called_once()  # sans l'option : la question habituelle / without the option: the usual question
             question.reset_mock()
@@ -1271,8 +1271,8 @@ class HelperTests(unittest.TestCase):
         prompts = []
         with patch.object(main_window, "registry_key_exists", side_effect=lambda hive, key: key == still_there), \
                 patch.object(window, "scan_leftovers") as scan, \
-                patch.object(main_window.QMessageBox, "question",
-                             side_effect=lambda *args: prompts.append(args[2]) or main_window.QMessageBox.StandardButton.Yes):
+                patch.object(main_window.MessageBox, "question",
+                             side_effect=lambda *args: prompts.append(args[2]) or main_window.MessageBox.StandardButton.Yes):
             window.offer_leftover_scan(apps)
         self.assertIn("2", prompts[0])
         scan.assert_called_once_with([apps[0], apps[2]])
@@ -1284,8 +1284,8 @@ class HelperTests(unittest.TestCase):
         with patch.object(main_window, "registry_candidates_for", return_value=[]) as registry, \
                 patch.object(main_window, "file_candidates_for", return_value=[]) as files, \
                 patch.object(main_window, "registry_key_exists", return_value=False), \
-                patch.object(main_window.QMessageBox, "question") as question, \
-                patch.object(main_window.QMessageBox, "information") as info, \
+                patch.object(main_window.MessageBox, "question") as question, \
+                patch.object(main_window.MessageBox, "information") as info, \
                 patch.object(window, "record_history") as record:
             window.scan_leftovers(apps, auto=True)
             self.wait_for_workers(window)
@@ -1415,7 +1415,7 @@ class HelperTests(unittest.TestCase):
         page = window.background_page
         self.assertEqual(page.empty_label.text(), window.t("bg_error").format(error="denied"))
         self.assertTrue(page.table.isHidden())
-        with patch.object(background_page.QMessageBox, "information") as info:
+        with patch.object(background_page.MessageBox, "information") as info:
             window.delete_current()  # Suppr sans processus choisi : simple message / Del with nothing chosen: a message
         info.assert_called_once()
         window.focus_search()  # pas de recherche sur cette page / no search on this page
@@ -1457,7 +1457,8 @@ class HelperTests(unittest.TestCase):
         with patch.object(window, "confirm_risky", return_value=True), patch.object(window, "record_history") as record:
             page.restart_btn.click()
             self.wait_for_workers(window)
-        self.assertEqual(system.started, [("command", '"C:\\Program Files\\Steam\\steam.exe" -silent', r"C:\Program Files\Steam")])
+        self.assertEqual(system.started, [("command", '"C:\\Program Files\\Steam\\steam.exe" -silent', r"C:\Program Files\Steam",
+                                           r"C:\Program Files\Steam\steam.exe")])
         self.assertEqual(record.call_args.args[1:3], ("restart_processes", "success"))
         self.assertEqual(page.status_label.text(), window.t("bg_restarted").format(count=1))
 
@@ -1474,7 +1475,7 @@ class HelperTests(unittest.TestCase):
         system.elevated[600] = False
         system.command_lines[600] = r"C:\Tools\tiny.exe --watch"
         with patch.object(window, "confirm_risky", return_value=True), patch.object(window, "record_history"), \
-                patch.object(background_page.QMessageBox, "warning") as warning:
+                patch.object(background_page.MessageBox, "warning") as warning:
             page.restart_btn.click()
             self.wait_for_workers(window)
         self.assertEqual(system.terminated, [])  # refusé avant tout arrêt / refused before stopping anything
@@ -1489,7 +1490,7 @@ class HelperTests(unittest.TestCase):
             page.task_manager_btn.click()
         start.assert_called_once_with()
         with patch.object(background_page.winproc, "start_task_manager", side_effect=OSError("nope"), create=True), \
-                patch.object(background_page.QMessageBox, "warning") as warning:
+                patch.object(background_page.MessageBox, "warning") as warning:
             page.open_task_manager()
         self.assertIn("nope", warning.call_args.args[2])
 
@@ -1779,7 +1780,7 @@ class HelperTests(unittest.TestCase):
         system = self.fake_desktop()
         window = self.open_apps_window(system)
         window.settings.setValue(open_apps_page.SETTING_CLOSE_CONFIRM, False)
-        with patch.object(window, "confirm_risky") as confirm, patch.object(main_window.QMessageBox, "question") as question:
+        with patch.object(window, "confirm_risky") as confirm, patch.object(main_window.MessageBox, "question") as question:
             window.open_page.close_all()
             self.wait_for_workers(window)
         confirm.assert_not_called()
@@ -1820,7 +1821,7 @@ class HelperTests(unittest.TestCase):
         system.processes[200]["created"] = 999  # PID réutilisé entre-temps / PID reused in between
         window.settings.setValue(open_apps_page.SETTING_CLOSE_CONFIRM, False)
         window.open_page.table.checked = {(200, 222)}
-        with patch.object(open_apps_page.QMessageBox, "warning") as warning:
+        with patch.object(open_apps_page.MessageBox, "warning") as warning:
             window.open_page.close_checked()
             self.wait_for_workers(window)
         self.assertIn(window.t("oa_err_process_changed"), warning.call_args.args[2])
@@ -1837,12 +1838,12 @@ class HelperTests(unittest.TestCase):
         self.wait_for_workers(window)
         self.assertEqual(system.posted, [20])
         self.assertEqual(page.status_label.text(), window.t("oa_explorer_closed").format(count=1))
-        with patch.object(open_apps_page.QMessageBox, "question", return_value=open_apps_page.QMessageBox.StandardButton.No):
+        with patch.object(open_apps_page.MessageBox, "question", return_value=open_apps_page.MessageBox.StandardButton.No):
             page.restart_explorer()  # refusé : rien ne se passe / declined: nothing happens
         self.assertEqual(system.terminated, [])
         system.admin = True  # en administrateur, FastSweep ne lance jamais explorer.exe / never starts explorer.exe
-        with patch.object(open_apps_page.QMessageBox, "question", return_value=open_apps_page.QMessageBox.StandardButton.Yes), \
-                patch.object(open_apps_page.QMessageBox, "warning") as warning, \
+        with patch.object(open_apps_page.MessageBox, "question", return_value=open_apps_page.MessageBox.StandardButton.Yes), \
+                patch.object(open_apps_page.MessageBox, "warning") as warning, \
                 patch.object(processes, "EXPLORER_RESTART_WAIT_ELEVATED", 0):
             page.restart_explorer()
             self.wait_for_workers(window)
@@ -1901,8 +1902,8 @@ class HelperTests(unittest.TestCase):
             box.clickedButton = lambda: wanted
             return 0
 
-        with patch.object(main_window.QMessageBox, "question", return_value=main_window.QMessageBox.StandardButton.Yes), \
-                patch.object(main_window.QMessageBox, "exec", exec_box), \
+        with patch.object(main_window.MessageBox, "question", return_value=main_window.MessageBox.StandardButton.Yes), \
+                patch.object(main_window.MessageBox, "exec", exec_box), \
                 patch.object(window, "start_uninstall") as start:
             window.uninstall_selected(app)
             self.wait_for_workers(window)
@@ -1930,8 +1931,8 @@ class HelperTests(unittest.TestCase):
         window = self.open_apps_window(system)
         app = next(app for app in window.classic_apps if app.name == "Alpha")
         app.location = r"C:\Program Files\Alpha"  # rien ne tourne depuis ce dossier / nothing runs from there
-        with patch.object(main_window.QMessageBox, "question", return_value=main_window.QMessageBox.StandardButton.Yes), \
-                patch.object(main_window.QMessageBox, "exec") as box, patch.object(window, "start_uninstall") as start:
+        with patch.object(main_window.MessageBox, "question", return_value=main_window.MessageBox.StandardButton.Yes), \
+                patch.object(main_window.MessageBox, "exec") as box, patch.object(window, "start_uninstall") as start:
             window.uninstall_selected(app)
             bravo = next(app for app in window.classic_apps if app.name == "Bravo")
             bravo.location = r"C:\Program Files\Bravo"
@@ -1977,7 +1978,7 @@ class HelperTests(unittest.TestCase):
         with patch.object(restore_page.RestoreRuleDialog, "exec", fake_exec), \
                 patch.object(window, "confirm_risky", return_value=True) as confirm, \
                 patch.object(restore_page, "delete_restore_points", return_value=report) as delete, \
-                patch.object(restore_page.QMessageBox, "information"), \
+                patch.object(restore_page.MessageBox, "information"), \
                 windows_patch(True, restore_page), \
                 patch.object(restore_page, "list_restore_points", return_value=self.sample_points()[2:]):
             page.clean_by_rule()
@@ -2412,8 +2413,8 @@ class HelperTests(unittest.TestCase):
             self.assertIsNone(window._update_task)  # rien à demander à GitHub / nothing to ask GitHub
         window.settings.setValue("update_auto_check", True)
         with patch.object(updater, "check_latest", side_effect=updater.UpdateError("update_err_network", "offline")), \
-                patch.object(main_window.QMessageBox, "critical") as critical, \
-                patch.object(main_window.QMessageBox, "warning") as warning:
+                patch.object(main_window.MessageBox, "critical") as critical, \
+                patch.object(main_window.MessageBox, "warning") as warning:
             window.startup_update_check()
             self.assertTrue(self.wait_until(lambda: window._update_task is None))
         show.assert_not_called()
@@ -2472,9 +2473,9 @@ class HelperTests(unittest.TestCase):
             exe, staged = self.make_install(temporary)
             with patch.object(updater, "current_executable", return_value=exe), \
                     patch.object(updater, "restart") as restart, \
-                    patch.object(main_window.QMessageBox, "information") as info, \
-                    patch.object(main_window.QMessageBox, "critical") as critical, \
-                    patch.object(main_window.QMessageBox, "warning") as warning, \
+                    patch.object(main_window.MessageBox, "information") as info, \
+                    patch.object(main_window.MessageBox, "critical") as critical, \
+                    patch.object(main_window.MessageBox, "warning") as warning, \
                     patch.object(window, "record_history") as record, \
                     patch.object(window, "close") as close:
                 window._busy = True
@@ -2846,7 +2847,7 @@ class HelperTests(unittest.TestCase):
         window = self.checkbox_window()
         window._auto_downloading = True
         with patch.object(main_window, "UpdateDialog") as dialog, \
-                patch.object(main_window.QMessageBox, "information") as told:
+                patch.object(main_window.MessageBox, "information") as told:
             window.show_updates()
         dialog.assert_not_called()  # un second téléchargement écraserait le premier / a second download would clobber the first
         told.assert_called_once()
@@ -2970,7 +2971,7 @@ class HelperTests(unittest.TestCase):
         app = models.AppEntry(name="Fake Chrome", uninstall=r"C:\Users\me\payload.exe", hive_label="HKCU", subkey="x")
         with patch.object(main_window, "is_admin", return_value=True), \
                 patch.object(window, "confirm_risky", return_value=False) as risky, \
-                patch.object(main_window.QMessageBox, "question") as question, \
+                patch.object(main_window.MessageBox, "question") as question, \
                 patch.object(window, "run_background") as run:
             window.uninstall_selected(app)
         question.assert_not_called()
@@ -2978,7 +2979,7 @@ class HelperTests(unittest.TestCase):
         run.assert_not_called()
         machine = models.AppEntry(name="Real", uninstall="u.exe", hive_label="HKLM", subkey="y")
         with patch.object(main_window, "is_admin", return_value=True), \
-                patch.object(main_window.QMessageBox, "question", return_value=main_window.QMessageBox.StandardButton.No) as question:
+                patch.object(main_window.MessageBox, "question", return_value=main_window.MessageBox.StandardButton.No) as question:
             window.uninstall_selected(machine)
         question.assert_called_once()  # HKLM : question habituelle / HKLM: usual question
         with patch.object(main_window, "is_admin", return_value=False):
@@ -3079,7 +3080,7 @@ class HelperTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             exe, staged = self.make_install(temporary)
             with patch.object(updater, "current_executable", return_value=exe), \
-                    patch.object(main_window.QMessageBox, "critical") as critical, \
+                    patch.object(main_window.MessageBox, "critical") as critical, \
                     patch.object(window, "record_history"), patch.object(updater, "restart") as restart:
                 window.apply_update(staged)
             self.assertEqual(exe.read_bytes(), b"MZ-old")
@@ -3321,8 +3322,41 @@ class HelperTests(unittest.TestCase):
                 patch.object(cleanup, "is_admin", return_value=True), \
                 patch.object(cleanup, "register_trusted_backups") as register:
             folder = cleanup.backup_registry_keys([candidate])
-            files = list(register.call_args.args[0])
-            self.assertEqual(files, [folder / "01-Acme.reg"])
+            # Empreinte prise juste après l'export, pas relue plus tard. / Fingerprint taken right after the export, not read later.
+            data = (folder / "01-Acme.reg").read_bytes()
+            self.assertEqual(register.call_args.args[0], {"01-Acme.reg": hashlib.sha256(data).hexdigest()})
+
+    def test_message_boxes_never_turn_names_into_links(self):
+        # Un nom d'application piégé (registre HKCU, description d'exécutable) reste du texte.
+        # A rigged application name (HKCU registry, executable description) stays text.
+        from fastsweep.widgets import MessageBox
+        box = MessageBox(MessageBox.Icon.Warning, "t", 'Fermer <a href="file:///C:/x.exe">Steam</a> ?')
+        labels = [label for label in box.findChildren(QLabel) if "Steam" in label.text()]
+        self.assertTrue(labels)
+        self.assertTrue(all(label.textFormat() == Qt.TextFormat.PlainText for label in labels))
+        with patch.object(MessageBox, "exec", return_value=int(MessageBox.StandardButton.Yes)) as shown:
+            answer = MessageBox.question(None, "t", "<b>x</b>")
+        self.assertEqual(answer, MessageBox.StandardButton.Yes)
+        shown.assert_called_once()
+
+    def test_leftover_replaced_by_a_link_after_the_scan_is_left_in_place(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            leftover = root / "Vendor" / "AcmeTool"
+            leftover.mkdir(parents=True)
+            with patch.object(cleanup, "protected_folders", return_value=set()):
+                self.assertTrue(cleanup.leftover_unchanged(str(leftover)))
+                # Le dossier parent devient un lien vers ailleurs : refusé. / The parent folder becomes a link elsewhere: refused.
+                elsewhere = root / "Important" / "AcmeTool"
+                elsewhere.mkdir(parents=True)
+                (root / "Vendor" / "AcmeTool").rmdir()
+                (root / "Vendor").rmdir()
+                try:
+                    (root / "Vendor").symlink_to(root / "Important", target_is_directory=True)
+                except OSError:
+                    self.skipTest("liens symboliques non autorisés / symbolic links not allowed")
+                self.assertFalse(cleanup.leftover_unchanged(str(leftover)))
+                self.assertFalse(cleanup.leftover_unchanged(str(root / "Missing")))
 
     # --- Fenêtre « À propos » / About window ------------------------------------------------------------
 
@@ -3441,6 +3475,42 @@ class FakeRegistry:
         for item in reversed(self.patches):
             item.stop()
         return False
+
+
+@unittest.skipUnless(sys.platform == "win32", "Win32 réel : Windows uniquement / real Win32: Windows only")
+class RealLockingTests(unittest.TestCase):
+    """Verrous de fichiers et dossiers privés sur un vrai Windows (rien n'est importé dans le registre).
+
+    File locks and private folders on a real Windows (nothing is imported into the registry).
+    """
+
+    def test_a_locked_file_can_be_read_but_not_changed_renamed_or_deleted(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "backup.reg"
+            path.write_bytes(b"data")
+            with cleanup.locked_file(path) as (data, real_path):
+                self.assertEqual(data, b"data")
+                self.assertEqual(os.path.normcase(real_path), os.path.normcase(str(path.resolve())))
+                self.assertEqual(Path(real_path).read_bytes(), b"data")  # reg.exe peut le lire / reg.exe can read it
+                with self.assertRaises(PermissionError):
+                    path.write_bytes(b"evil")
+                with self.assertRaises(PermissionError):
+                    path.rename(path.with_name("moved.reg"))
+                with self.assertRaises(PermissionError):
+                    Path(temporary).rename(Path(temporary + "-moved"))  # ni son dossier / nor its folder
+            path.write_bytes(b"free")  # verrou levé à la sortie / lock released on exit
+
+    def test_a_folder_held_open_cannot_be_renamed_and_private_folders_are_created_once(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary) / "cleanup-test"
+            cleanup.create_private_folder(folder)
+            self.assertTrue(folder.is_dir())
+            with self.assertRaises(OSError):
+                cleanup.create_private_folder(folder)  # jamais un dossier existant / never an existing folder
+            with cleanup.folder_held_open(folder):
+                with self.assertRaises(PermissionError):
+                    folder.rename(folder.with_name("swapped"))
+            folder.rename(folder.with_name("renamed"))
 
 
 if __name__ == "__main__":

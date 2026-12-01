@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QStyle,
     QStyledItemDelegate,
@@ -27,6 +28,51 @@ from .glyphs import glyph_icon
 from .theme import colors, qcolor
 
 PILL_WIDTH, PILL_HEIGHT = 3, 16
+
+
+class MessageBox(QMessageBox):
+    """Boîte de message toujours en texte brut.
+
+    Message box always in plain text.
+    Qt interprète comme du HTML un texte qui en a l'air et ouvre ses liens d'un clic (un lien « file:// » lance le
+    fichier) ; or les messages citent des noms venus du registre (HKCU s'écrit sans droits), des exécutables et des
+    fenêtres. Un nom piégé ne doit jamais devenir un lien, surtout quand FastSweep est administrateur.
+    Qt reads a text that looks like HTML as HTML and opens its links with one click (a "file://" link runs the file);
+    yet messages quote names taken from the registry (HKCU is writable without rights), executables and windows.
+    A rigged name must never become a link, above all while FastSweep is administrator.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+
+    @classmethod
+    def _show(cls, icon, parent, title: str, text: str, buttons, default) -> QMessageBox.StandardButton:
+        box = cls(icon, title, text, buttons, parent)
+        if default != QMessageBox.StandardButton.NoButton:
+            box.setDefaultButton(default)
+        return QMessageBox.StandardButton(box.exec())
+
+    @classmethod
+    def information(cls, parent, title, text, buttons=QMessageBox.StandardButton.Ok,
+                    default=QMessageBox.StandardButton.NoButton):
+        return cls._show(QMessageBox.Icon.Information, parent, title, text, buttons, default)
+
+    @classmethod
+    def warning(cls, parent, title, text, buttons=QMessageBox.StandardButton.Ok,
+                default=QMessageBox.StandardButton.NoButton):
+        return cls._show(QMessageBox.Icon.Warning, parent, title, text, buttons, default)
+
+    @classmethod
+    def critical(cls, parent, title, text, buttons=QMessageBox.StandardButton.Ok,
+                 default=QMessageBox.StandardButton.NoButton):
+        return cls._show(QMessageBox.Icon.Critical, parent, title, text, buttons, default)
+
+    @classmethod
+    def question(cls, parent, title, text,
+                 buttons=QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                 default=QMessageBox.StandardButton.NoButton):
+        return cls._show(QMessageBox.Icon.Question, parent, title, text, buttons, default)
 
 
 def _draw_pill(painter: QPainter, left: float, center_y: float, color: QColor) -> None:

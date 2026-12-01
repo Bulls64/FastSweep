@@ -20,7 +20,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QMainWindow,
-    QMessageBox,
     QPushButton,
     QSizePolicy,
     QSpacerItem,
@@ -38,6 +37,7 @@ from .cleanup import (
     backup_registry_keys,
     delete_registry_tree,
     file_candidates_for,
+    leftover_unchanged,
     recycle_path,
     registry_backup_root,
     registry_candidates_for,
@@ -86,7 +86,7 @@ from .uninstall import (
     silent_uninstall_command,
     uninstall_status,
 )
-from .widgets import CheckTable, NavButton, SortableItem
+from .widgets import CheckTable, MessageBox, NavButton, SortableItem
 from .workers import SizeWorker, TaskWorker
 
 
@@ -891,7 +891,7 @@ class MainWindow(QMainWindow):
                 on_error(message)
             else:
                 self.status_label.setText(message[:180])
-                QMessageBox.critical(self, APP_NAME, message)
+                MessageBox.critical(self, APP_NAME, message)
 
         worker.completed.connect(completed)
         worker.failed.connect(failed)
@@ -924,7 +924,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         if any(worker.isRunning() for worker in self._workers):
-            QMessageBox.information(self, APP_NAME, self.t("wait_to_close"))
+            MessageBox.information(self, APP_NAME, self.t("wait_to_close"))
             event.ignore()
             return
         # Les estimations de taille ne sont qu'un confort : les arrêter plutôt que de faire attendre l'utilisateur.
@@ -949,7 +949,7 @@ class MainWindow(QMainWindow):
 
     def load_apps(self, on_complete=None) -> None:
         if not is_windows():
-            QMessageBox.warning(self, APP_NAME, self.t("unavailable"))
+            MessageBox.warning(self, APP_NAME, self.t("unavailable"))
             return
         if self._busy:  # F5 pendant une tâche : ne rien annoncer qui n'aura pas lieu / F5 during a task: announce nothing
             return
@@ -1115,7 +1115,7 @@ class MainWindow(QMainWindow):
             return
         apps = self.checked_apps() or self.selected_apps()  # les cases cochées d'abord / checked boxes first
         if not apps:
-            QMessageBox.information(self, APP_NAME, self.t("select"))
+            MessageBox.information(self, APP_NAME, self.t("select"))
             return
         if len(apps) == 1:
             self.uninstall_selected(apps[0])
@@ -1155,7 +1155,7 @@ class MainWindow(QMainWindow):
                 })
         summary = self.t("queue_summary").format(success=successes, failed=failed, canceled=canceled)
         self.status_label.setText(summary)
-        QMessageBox.information(self, self.t("queue_title"), summary)
+        MessageBox.information(self, self.t("queue_title"), summary)
         self.load_apps(lambda: self.offer_leftover_scan(finished))
 
     def uninstall_selected(self, app: AppEntry | None = None) -> None:
@@ -1163,10 +1163,10 @@ class MainWindow(QMainWindow):
             return
         app = app or self.selected
         if app is None:
-            QMessageBox.information(self, APP_NAME, self.t("select"))
+            MessageBox.information(self, APP_NAME, self.t("select"))
             return
         if app.source == "classic" and not app.uninstall:  # le dire avant de demander confirmation / say it before asking for confirmation
-            QMessageBox.warning(self, APP_NAME, self.t("no_uninstaller"))
+            MessageBox.warning(self, APP_NAME, self.t("no_uninstaller"))
             return
         prompt = self.t("store_confirm" if app.source == "store" else "confirm").format(name=app.name)
         if not self.confirm_uninstall([app], prompt):
@@ -1208,12 +1208,12 @@ class MainWindow(QMainWindow):
         if not targets:
             proceed()
             return
-        box = QMessageBox(QMessageBox.Icon.Warning, self.t("running_title"),
+        box = MessageBox(MessageBox.Icon.Warning, self.t("running_title"),
                           self.t("running_prompt").format(list=bulleted([target.app_name for target in targets])),
-                          QMessageBox.StandardButton.NoButton, self)
-        close_button = box.addButton(self.t("running_close"), QMessageBox.ButtonRole.AcceptRole)
-        continue_button = box.addButton(self.t("running_continue"), QMessageBox.ButtonRole.DestructiveRole)
-        box.addButton(QMessageBox.StandardButton.Cancel)
+                          MessageBox.StandardButton.NoButton, self)
+        close_button = box.addButton(self.t("running_close"), MessageBox.ButtonRole.AcceptRole)
+        continue_button = box.addButton(self.t("running_continue"), MessageBox.ButtonRole.DestructiveRole)
+        box.addButton(MessageBox.StandardButton.Cancel)
         box.setDefaultButton(close_button)
         box.exec()
         if box.clickedButton() is continue_button:
@@ -1230,7 +1230,7 @@ class MainWindow(QMainWindow):
         def closed(results: list[processes.Result]) -> None:
             failed = [r for r in results if r.status == processes.FAILED]
             if failed:
-                QMessageBox.warning(self, self.t("running_title"), self.t("running_failed").format(list=bulleted(
+                MessageBox.warning(self, self.t("running_title"), self.t("running_failed").format(list=bulleted(
                     [f"{r.target.app_name} : {error_text(self.t, r.error_key, r.detail)}" for r in failed])))
             proceed()
 
@@ -1244,7 +1244,7 @@ class MainWindow(QMainWindow):
             "silent": result.get("silent", False),
         })
         if result["restored"]:
-            QMessageBox.information(self, self.t("restore_title"), self.t("restore_ok"))
+            MessageBox.information(self, self.t("restore_title"), self.t("restore_ok"))
         self.status_label.setText(self.t("uninstall_exit").format(code=result["exit_code"]))
         self.load_apps(lambda: self.after_inventory_refresh(app, result))
 
@@ -1254,21 +1254,21 @@ class MainWindow(QMainWindow):
         if message == error:  # pas un des marqueurs d'erreur propres à FastSweep / not one of FastSweep's own error markers
             message = self.t("uninstall_error").format(error=error)
         title = self.t("restore_title") if error.startswith(RESTORE_POINT_ERROR_PREFIX) else APP_NAME
-        QMessageBox.critical(self, title, message)
+        MessageBox.critical(self, title, message)
 
     def after_inventory_refresh(self, app: AppEntry, result: dict) -> None:
         if app.source == "store":
             if result["exit_code"] == 0:
-                QMessageBox.information(self, APP_NAME, self.t("store_ok"))
+                MessageBox.information(self, APP_NAME, self.t("store_ok"))
             return
         if app.hive is None or registry_key_exists(app.hive, app.subkey):
-            QMessageBox.information(self, self.t("confirm_title"), self.t("still_installed"))
+            MessageBox.information(self, self.t("confirm_title"), self.t("still_installed"))
             return
         if result["exit_code"] in REBOOT_EXIT_CODES:
-            QMessageBox.information(self, self.t("confirm_title"), self.t("reboot_required").format(code=result["exit_code"]))
+            MessageBox.information(self, self.t("confirm_title"), self.t("reboot_required").format(code=result["exit_code"]))
         if self.auto_scan_check.isChecked():
             self.scan_leftovers([app], auto=True)
-        elif QMessageBox.question(self, self.t("scan_title"), self.t("scan_ready")) == QMessageBox.StandardButton.Yes:
+        elif MessageBox.question(self, self.t("scan_title"), self.t("scan_ready")) == MessageBox.StandardButton.Yes:
             self.scan_leftovers([app])
 
     def offer_leftover_scan(self, apps: list[AppEntry]) -> None:
@@ -1282,8 +1282,8 @@ class MainWindow(QMainWindow):
             return
         if self.auto_scan_check.isChecked():
             self.scan_leftovers(gone, auto=True)
-        elif QMessageBox.question(self, self.t("scan_title"),
-                                  self.t("scan_ready_many").format(count=len(gone))) == QMessageBox.StandardButton.Yes:
+        elif MessageBox.question(self, self.t("scan_title"),
+                                  self.t("scan_ready_many").format(count=len(gone))) == MessageBox.StandardButton.Yes:
             self.scan_leftovers(gone)
 
     def scan_leftovers(self, apps: list[AppEntry] | None = None, auto: bool = False) -> None:
@@ -1297,11 +1297,11 @@ class MainWindow(QMainWindow):
             apps = [self.selected] if self.selected else []
         apps = [app for app in apps if app.source == "classic"]
         if not apps:
-            QMessageBox.information(self, APP_NAME, self.t("select"))
+            MessageBox.information(self, APP_NAME, self.t("select"))
             return
         apps = [app for app in apps if app.hive is None or not registry_key_exists(app.hive, app.subkey)]
         if not apps:
-            QMessageBox.information(self, self.t("scan_title"), self.t("scan_first"))
+            MessageBox.information(self, self.t("scan_title"), self.t("scan_first"))
             return
         scan = LeftoverScan(apps, auto)
         self.status_label.setText(self.t("busy"))
@@ -1313,7 +1313,7 @@ class MainWindow(QMainWindow):
     def show_registry_candidates(self, scan: LeftoverScan, matches: list[RegistryCandidate]) -> None:
         if not matches:
             if not scan.auto:  # en automatique, le bilan vient à la fin / in automatic mode, the summary comes at the end
-                QMessageBox.information(self, self.t("scan_title"), self.t("scan_none"))
+                MessageBox.information(self, self.t("scan_title"), self.t("scan_none"))
             self.next_file_scan(scan)
             return
         scan.found = True
@@ -1346,17 +1346,17 @@ class MainWindow(QMainWindow):
             "backup_folder": str(backup_folder), "keys": paths, "errors": errors,
         })
         if errors:
-            QMessageBox.warning(self, self.t("scan_title"), self.t("delete_error").format(error="\n".join(errors)) + f"\n\n{backup_folder}")
+            MessageBox.warning(self, self.t("scan_title"), self.t("delete_error").format(error="\n".join(errors)) + f"\n\n{backup_folder}")
         else:
-            QMessageBox.information(self, self.t("backup_registry"), self.t("backup_done").format(path=backup_folder))
+            MessageBox.information(self, self.t("backup_registry"), self.t("backup_done").format(path=backup_folder))
         self.next_file_scan(scan)
 
     def registry_cleanup_failed(self, scan: LeftoverScan, error: str) -> None:
         self.record_history(scan.label, "registry", "failed", {"error": error})
-        QMessageBox.critical(self, self.t("backup_registry"), self.t("backup_failed") + "\n\n" + error)
+        MessageBox.critical(self, self.t("backup_registry"), self.t("backup_failed") + "\n\n" + error)
 
     def next_file_scan(self, scan: LeftoverScan) -> None:
-        if scan.auto or QMessageBox.question(self, self.t("file_scan_title"), self.t("file_ask")) == QMessageBox.StandardButton.Yes:
+        if scan.auto or MessageBox.question(self, self.t("file_scan_title"), self.t("file_ask")) == MessageBox.StandardButton.Yes:
             self.run_background(
                 lambda: file_candidates_for(scan.apps),
                 lambda candidates: self.show_file_candidates(scan, candidates),
@@ -1368,7 +1368,7 @@ class MainWindow(QMainWindow):
         if not candidates:
             self.record_history(scan.label, "files", "success", {"items": [], "message": "no-candidates"})
             nothing = scan.auto and not scan.found
-            QMessageBox.information(self, self.t("scan_title" if nothing else "file_scan_title"),
+            MessageBox.information(self, self.t("scan_title" if nothing else "file_scan_title"),
                                     self.t("scan_nothing" if nothing else "file_scan_none"))
             self.status_label.setText(self.t("status_ready"))
             return
@@ -1382,6 +1382,9 @@ class MainWindow(QMainWindow):
         def recycle_selected():
             moved, errors = [], []
             for candidate in selected:
+                if not leftover_unchanged(candidate.path):
+                    errors.append(f"{candidate.path}: {self.t('file_changed')}")
+                    continue
                 try:
                     recycle_path(candidate.path)
                     moved.append(candidate.path)
@@ -1395,9 +1398,9 @@ class MainWindow(QMainWindow):
         moved, errors = result
         self.record_history(scan.label, "files", "partial" if errors else "success", {"moved_to_recycle_bin": moved, "errors": errors})
         if errors:
-            QMessageBox.warning(self, self.t("file_scan_title"), self.t("file_error").format(error="\n".join(errors)))
+            MessageBox.warning(self, self.t("file_scan_title"), self.t("file_error").format(error="\n".join(errors)))
         else:
-            QMessageBox.information(self, self.t("file_scan_title"), self.t("file_done"))
+            MessageBox.information(self, self.t("file_scan_title"), self.t("file_done"))
 
     def user_entry_warning(self, apps: list[AppEntry]) -> str:
         """Avertissement quand FastSweep, en administrateur, va lancer des désinstalleurs déclarés dans HKCU.
@@ -1426,16 +1429,16 @@ class MainWindow(QMainWindow):
         warning = self.user_entry_warning(apps)
         if warning:
             return self.confirm_risky(self.t("confirm_title"), f"{warning}\n\n{prompt}")
-        return QMessageBox.question(self, self.t("confirm_title"), prompt) == QMessageBox.StandardButton.Yes
+        return MessageBox.question(self, self.t("confirm_title"), prompt) == MessageBox.StandardButton.Yes
 
     def confirm_risky(self, title: str, text: str) -> bool:
         """Avertissement Oui / Annuler, Annuler étant le bouton par défaut.
 
         Warning with Yes / Cancel, Cancel being the default button.
         """
-        buttons = QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel
-        answer = QMessageBox.warning(self, title, text, buttons, QMessageBox.StandardButton.Cancel)
-        return answer == QMessageBox.StandardButton.Yes
+        buttons = MessageBox.StandardButton.Yes | MessageBox.StandardButton.Cancel
+        answer = MessageBox.warning(self, title, text, buttons, MessageBox.StandardButton.Cancel)
+        return answer == MessageBox.StandardButton.Yes
 
     def record_history(self, app: str, operation: str, status: str, details: dict) -> None:
         try:
@@ -1455,20 +1458,20 @@ class MainWindow(QMainWindow):
         def restored(result: tuple[bool, str]) -> None:
             ok, detail = result
             if ok:
-                QMessageBox.information(self, self.t("backup_registry"), self.t("backup_restored"))
+                MessageBox.information(self, self.t("backup_registry"), self.t("backup_restored"))
             else:
                 error = self.t("backup_untrusted") if detail == UNTRUSTED_BACKUP_ERROR else detail
-                QMessageBox.critical(self, self.t("backup_registry"), self.t("backup_restore_failed").format(error=error))
+                MessageBox.critical(self, self.t("backup_registry"), self.t("backup_restore_failed").format(error=error))
         self.run_background(lambda: restore_registry_backup(path), restored)
 
     def elevate_application(self) -> None:
         if self._busy:  # la fenêtre refuserait de se fermer : pas de seconde instance / the window would refuse to close
-            QMessageBox.information(self, APP_NAME, self.t("wait_to_close"))
+            MessageBox.information(self, APP_NAME, self.t("wait_to_close"))
             return
         if relaunch_as_admin():
             self.close()
         else:
-            QMessageBox.information(self, APP_NAME, self.t("admin"))
+            MessageBox.information(self, APP_NAME, self.t("admin"))
 
     def show_details(self, row: int, column: int) -> None:
         if column == COL_CHECK:  # un double clic sur la case ne fait que cocher / a double click on the box only checks
@@ -1487,7 +1490,7 @@ class MainWindow(QMainWindow):
                 f"{self.t('uninstall_command')}: {app.uninstall or '—'}",
                 f"{self.t('silent_command')}: {silent_uninstall_command(app) or '—'}",
             ]
-            box = QMessageBox(self)
+            box = MessageBox(self)
             box.setWindowTitle(self.t("detail"))
             box.setText("\n\n".join(details))
             box.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -1622,7 +1625,7 @@ class MainWindow(QMainWindow):
         if self._auto_downloading:
             # Un second téléchargement écrirait dans le même fichier temporaire. / A second download would write to the same temporary file.
             version = self.update_info.version if self.update_info else ""
-            QMessageBox.information(self, APP_NAME, self.t("update_installing").format(version=version))
+            MessageBox.information(self, APP_NAME, self.t("update_installing").format(version=version))
             return
         dialog = UpdateDialog(self, self.dark, self.lang, self.settings, self.update_info)
         dialog.exec()
@@ -1641,7 +1644,7 @@ class MainWindow(QMainWindow):
         if exe is None:
             return
         if self._busy:  # le fichier téléchargé reste, il sera repris à la prochaine mise à jour / the file stays, it is reused at the next update
-            QMessageBox.information(self, APP_NAME, self.t("update_wait_busy"))
+            MessageBox.information(self, APP_NAME, self.t("update_wait_busy"))
             return
         info = self.update_info
         version = info.version if info else ""
@@ -1652,13 +1655,13 @@ class MainWindow(QMainWindow):
             updater.install(staged, exe, info)
         except updater.UpdateError as exc:
             self.record_history("FastSweep", "update", "failed", {"from": __version__, "to": version, "error": str(exc)})
-            QMessageBox.critical(self, APP_NAME, self.t("update_install_error").format(
+            MessageBox.critical(self, APP_NAME, self.t("update_install_error").format(
                 error=describe_error(STRINGS[self.lang], exc.key, exc.detail)))
             return
         self.record_history("FastSweep", "update", "success", {"from": __version__, "to": version})
         try:
             updater.restart(exe)
         except OSError as exc:
-            QMessageBox.warning(self, APP_NAME, self.t("update_restart_error").format(error=exc))
+            MessageBox.warning(self, APP_NAME, self.t("update_restart_error").format(error=exc))
             return
         self.close()

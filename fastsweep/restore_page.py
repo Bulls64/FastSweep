@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QListWidget,
-    QMessageBox,
     QPushButton,
     QRadioButton,
     QSpinBox,
@@ -34,7 +33,7 @@ from .system import is_admin, is_windows
 from .table_page import RIGHT, TablePage, bulleted
 from .theme import colors
 from .uninstall import MANUAL_RESTORE_DESCRIPTION, create_restore_point
-from .widgets import CheckTable, InfoBar, SelectionDelegate, SortableItem
+from .widgets import CheckTable, InfoBar, MessageBox, SelectionDelegate, SortableItem
 
 # Colonnes du tableau ; la première porte les cases à cocher (ou le cadenas du point protégé).
 # Table columns; the first one holds the checkboxes (or the protected point's lock).
@@ -311,7 +310,7 @@ class RestorePointsPage(TablePage):
             return
         points = self.checked_points() or self.selected_points()  # les cases cochées d'abord / checked boxes first
         if not points:
-            QMessageBox.information(self, APP_NAME, self.t("rp_select"))
+            MessageBox.information(self, APP_NAME, self.t("rp_select"))
             return
         self.delete_points(points)
 
@@ -366,9 +365,9 @@ class RestorePointsPage(TablePage):
         message = "\n\n".join(lines)
         self.status_label.setText(lines[0])
         if report.errors:
-            QMessageBox.warning(self, self.t("restore_points"), message)
+            MessageBox.warning(self, self.t("restore_points"), message)
         else:
-            QMessageBox.information(self, self.t("restore_points"), message)
+            MessageBox.information(self, self.t("restore_points"), message)
         self.load()
 
     def create_point(self) -> None:
@@ -383,7 +382,7 @@ class RestorePointsPage(TablePage):
                                  {} if ok else {"error": detail})
         if ok:
             self.status_label.setText(self.t("rp_created"))
-            QMessageBox.information(self, self.t("restore_points"), self.t("rp_created"))
+            MessageBox.information(self, self.t("restore_points"), self.t("rp_created"))
         else:
-            QMessageBox.critical(self, self.t("restore_points"), self.t("rp_create_failed").format(error=detail or "—"))
+            MessageBox.critical(self, self.t("restore_points"), self.t("rp_create_failed").format(error=detail or "—"))
         self.load()

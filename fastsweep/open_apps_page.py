@@ -7,7 +7,7 @@ File Explorer.
 from __future__ import annotations
 
 from PySide6.QtCore import QTimer, Qt
-from PySide6.QtWidgets import QHBoxLayout, QHeaderView, QMessageBox, QPushButton
+from PySide6.QtWidgets import QHBoxLayout, QHeaderView, QPushButton
 
 from . import processes
 from .glyphs import glyph_icon
@@ -16,7 +16,7 @@ from .inventory import format_size
 from .system import is_windows
 from .table_page import RIGHT, TablePage, bulleted
 from .theme import colors
-from .widgets import CheckTable, InfoBar, SortableItem
+from .widgets import CheckTable, InfoBar, MessageBox, SortableItem
 
 # Colonnes du tableau ; la première porte les cases à cocher. / Table columns; the first one holds the checkboxes.
 COL_CHECK, COL_NAME, COL_WINDOWS, COL_MEMORY, COL_PID = range(5)
@@ -225,7 +225,7 @@ class OpenAppsPage(TablePage):
             return
         targets = self.checked_apps() or self.table.selected_objects()  # les cases cochées d'abord / checked boxes first
         if not targets:
-            QMessageBox.information(self, self.t("open_apps"), self.t("oa_select"))
+            MessageBox.information(self, self.t("open_apps"), self.t("oa_select"))
             return
         self.close_targets(targets)
 
@@ -241,7 +241,7 @@ class OpenAppsPage(TablePage):
         prompt = self.t(key).format(count=len(targets)) + "\n\n" + bulleted([t.display_name for t in targets])
         if self.force_mode:
             return self.host.confirm_risky(self.t("oa_confirm_title"), prompt + "\n\n" + self.t("oa_confirm_force"))
-        return QMessageBox.question(self, self.t("oa_confirm_title"), prompt) == QMessageBox.StandardButton.Yes
+        return MessageBox.question(self, self.t("oa_confirm_title"), prompt) == MessageBox.StandardButton.Yes
 
     def close_targets(self, targets: list[processes.Target], everything: bool = False) -> None:
         """Ferme ces applications selon le mode choisi dans les réglages (forcé par défaut : instantané).
@@ -274,7 +274,7 @@ class OpenAppsPage(TablePage):
         self.status_label.setText(self.t("oa_closed").format(count=done))
         if failed:
             details = bulleted([f"{r.target.display_name} : {error_text(self.t, r.error_key, r.detail)}" for r in failed])
-            QMessageBox.warning(self, self.t("open_apps"),
+            MessageBox.warning(self, self.t("open_apps"),
                                 self.t("oa_closed").format(count=done) + "\n\n" + self.t("oa_failed") + "\n" + details)
         if survivors and self.ask_force(survivors):
             self.host.run_background(lambda: processes.force_processes(survivors), self.closed, self.action_failed)
@@ -303,7 +303,7 @@ class OpenAppsPage(TablePage):
     def restart_explorer(self) -> None:
         if self._busy or not is_windows():
             return
-        if QMessageBox.question(self, self.t("oa_restart_explorer"), self.t("oa_restart_confirm")) != QMessageBox.StandardButton.Yes:
+        if MessageBox.question(self, self.t("oa_restart_explorer"), self.t("oa_restart_confirm")) != MessageBox.StandardButton.Yes:
             return
         self.status_label.setText(self.t("oa_restarting"))
 
@@ -321,5 +321,5 @@ class OpenAppsPage(TablePage):
             self.status_label.setText(self.t("oa_restarted"))
         else:
             self.status_label.setText(self.t("status_ready"))
-            QMessageBox.warning(self, self.t("oa_restart_explorer"), self.t("oa_restart_failed").format(error=error))
+            MessageBox.warning(self, self.t("oa_restart_explorer"), self.t("oa_restart_failed").format(error=error))
         self.load()

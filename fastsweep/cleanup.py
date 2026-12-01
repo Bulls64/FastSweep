@@ -13,6 +13,7 @@ import shutil
 import unicodedata
 import uuid
 import winreg
+from contextlib import contextmanager
 from ctypes import wintypes
 from datetime import datetime
 from functools import lru_cache
@@ -125,20 +126,31 @@ def registry_backup_root() -> Path:
 def backup_registry_keys(candidates: list[RegistryCandidate]) -> Path:
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     folder = registry_backup_root() / f"cleanup-{stamp}"
-    folder.mkdir(parents=True, exist_ok=False)
-    manifest = []
+    admin = is_admin()
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    if admin:
+        create_private_folder(folder)  # sauvegardes inaltérables sans droits / backups unalterable without rights
+    else:
+        folder.mkdir(exist_ok=False)
+    manifest, digests = [], {}
     try:
-        for number, candidate in enumerate(candidates, start=1):
-            safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", candidate.path.split("\\")[-1]).strip("._") or "registry-key"
-            target = folder / f"{number:02d}-{safe_name}.reg"
-            registry_path = f"{candidate.hive_label}\\{candidate.path}"
-            result = run_hidden([system_tool("reg.exe"), "export", registry_path, str(target), "/y"], timeout=30)
-            if result.returncode != 0 or not target.is_file():
-                raise OSError(result.stderr.strip() or f"reg.exe export failed for {candidate.path}")
-            manifest.append({"file": target.name, "registry_path": registry_path})
-        (folder / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-        if is_admin():
-            register_trusted_backups(folder / entry["file"] for entry in manifest)
+        # Dossier tenu ouvert : personne ne peut le renommer pour glisser le sien à sa place avant les empreintes.
+        # Folder held open: nobody can rename it to slip theirs in its place before the fingerprints.
+        with folder_held_open(folder):
+            for number, candidate in enumerate(candidates, start=1):
+                safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", candidate.path.split("\\")[-1]).strip("._") or "registry-key"
+                target = folder / f"{number:02d}-{safe_name}.reg"
+                registry_path = f"{candidate.hive_label}\\{candidate.path}"
+                result = run_hidden([system_tool("reg.exe"), "export", registry_path, str(target), "/y"], timeout=30)
+                if result.returncode != 0 or not target.is_file():
+                    raise OSError(result.stderr.strip() or f"reg.exe export failed for {candidate.path}")
+                if admin:
+                    with locked_file(target) as (data, _real_path):
+                        digests[target.name] = hashlib.sha256(data).hexdigest()
+                manifest.append({"file": target.name, "registry_path": registry_path})
+            (folder / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        if admin:
+            register_trusted_backups(digests)
         return folder
     except Exception:
         shutil.rmtree(folder, ignore_errors=True)
@@ -155,24 +167,18 @@ TRUSTED_BACKUPS_KEY = r"SOFTWARE\FastSweep\RegistryBackups"
 UNTRUSTED_BACKUP_ERROR = "untrusted-backup"  # traduit par l'interface / translated by the interface
 
 
-def file_sha256(path) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as source:
-        while chunk := source.read(1024 * 1024):
-            digest.update(chunk)
-    return digest.hexdigest()
+def register_trusted_backups(digests: dict[str, str]) -> None:
+    """Note dans HKLM l'empreinte (nom de fichier → SHA-256) de sauvegardes faites en administrateur (au mieux : un
+    échec n'empêche rien). Les empreintes sont prises juste après chaque export, fichier verrouillé.
 
-
-def register_trusted_backups(files) -> None:
-    """Note dans HKLM l'empreinte de sauvegardes faites en administrateur (au mieux : un échec n'empêche rien).
-
-    Records in HKLM the fingerprint of backups made as administrator (best effort: a failure prevents nothing).
+    Records in HKLM the fingerprint (file name → SHA-256) of backups made as administrator (best effort: a failure
+    prevents nothing). The fingerprints are taken right after each export, with the file locked.
     """
     try:
         with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, TRUSTED_BACKUPS_KEY, 0,
                                 winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY) as key:
-            for path in files:
-                winreg.SetValueEx(key, file_sha256(path), 0, winreg.REG_SZ, Path(path).name)
+            for name, digest in digests.items():
+                winreg.SetValueEx(key, digest, 0, winreg.REG_SZ, name)
     except (AttributeError, OSError):
         pass
 
@@ -219,16 +225,147 @@ def restore_registry_backup(path: str) -> tuple[bool, str]:
     """Importe une sauvegarde .reg ; en administrateur, seulement si elle est digne de confiance (voir plus haut).
 
     Imports a .reg backup; as administrator, only if it is trustworthy (see above).
+    Le fichier reste verrouillé de la vérification à la fin de l'import, et reg.exe reçoit son vrai chemin (sans lien
+    ni jonction) : il importe exactement ce qui a été vérifié.
+    The file stays locked from the check to the end of the import, and reg.exe gets its real path (no link or
+    junction): it imports exactly what was checked.
     """
-    if is_admin():
-        try:
-            data = Path(path).read_bytes()
-        except OSError as exc:
-            return False, str(exc)
-        if not backup_is_trusted(data):
-            return False, UNTRUSTED_BACKUP_ERROR
-    result = run_hidden([system_tool("reg.exe"), "import", path], timeout=60)
+    if not is_admin():
+        result = run_hidden([system_tool("reg.exe"), "import", path], timeout=60)
+        return result.returncode == 0, result.stderr.strip()
+    try:
+        with locked_file(path) as (data, real_path):
+            if not backup_is_trusted(data):
+                return False, UNTRUSTED_BACKUP_ERROR
+            result = run_hidden([system_tool("reg.exe"), "import", real_path], timeout=60)
+    except OSError as exc:
+        return False, str(exc)
     return result.returncode == 0, result.stderr.strip()
+
+
+# --- Fichiers verrouillés et dossiers privés / Locked files and private folders --------------------------------
+
+GENERIC_READ = 0x80000000
+FILE_SHARE_READ, FILE_SHARE_WRITE = 0x1, 0x2
+OPEN_EXISTING = 3
+FILE_FLAG_BACKUP_SEMANTICS = 0x02000000  # nécessaire pour ouvrir un dossier / needed to open a folder
+FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
+MAX_BACKUP_FILE = 64 * 1024 * 1024
+# Administrateurs et SYSTEM : contrôle total ; utilisateurs authentifiés : lecture seule. Sans héritage du parent.
+# Administrators and SYSTEM: full control; authenticated users: read only. No inheritance from the parent.
+PRIVATE_FOLDER_SDDL = "D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;AU)"
+
+
+def _kernel32():
+    kernel32 = system_dll("kernel32", use_last_error=True)
+    kernel32.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                     wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel32.GetFinalPathNameByHandleW.argtypes = (wintypes.HANDLE, wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD)
+    kernel32.GetFinalPathNameByHandleW.restype = wintypes.DWORD
+    return kernel32
+
+
+def _open_handle(path: str, share: int, flags: int) -> int:
+    kernel32 = _kernel32()
+    handle = kernel32.CreateFileW(path, GENERIC_READ, share, None, OPEN_EXISTING, flags, None)
+    if not handle or handle == ctypes.c_void_p(-1).value:  # INVALID_HANDLE_VALUE
+        raise ctypes.WinError(ctypes.get_last_error())
+    return handle
+
+
+def _final_path(handle: int) -> str:
+    """Vrai chemin d'un fichier ouvert, liens et jonctions résolus. / Real path of an open file, links and junctions resolved."""
+    buffer = ctypes.create_unicode_buffer(32768)
+    length = _kernel32().GetFinalPathNameByHandleW(handle, buffer, len(buffer), 0)  # VOLUME_NAME_DOS
+    if not length or length >= len(buffer):
+        raise ctypes.WinError(ctypes.get_last_error())
+    path = buffer.value
+    if path.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + path[8:]
+    return path[4:] if path.startswith("\\\\?\\") else path
+
+
+@contextmanager
+def locked_file(path):
+    """(contenu, vrai chemin) d'un fichier que personne ne peut modifier, renommer ni supprimer pendant le bloc ;
+    un lien symbolique ou une jonction est refusé (OSError).
+
+    (content, real path) of a file nobody can change, rename or delete during the block; a symbolic link or a
+    junction is refused (OSError).
+    Hors Windows (tests), simple lecture. / Outside Windows (tests), a plain read.
+    """
+    if not is_windows():
+        yield Path(path).read_bytes(), str(path)
+        return
+    import msvcrt
+
+    # Le lien lui-même est ouvert, jamais sa cible : il est ensuite refusé. / The link itself is opened, never its target: it is then refused.
+    handle = _open_handle(str(path), FILE_SHARE_READ, FILE_FLAG_OPEN_REPARSE_POINT)
+    try:
+        source = os.fdopen(msvcrt.open_osfhandle(handle, os.O_RDONLY), "rb")
+    except OSError:
+        _kernel32().CloseHandle(handle)
+        raise
+    with source:  # ferme aussi le handle / also closes the handle
+        if os.fstat(source.fileno()).st_file_attributes & FILE_ATTRIBUTE_REPARSE_POINT:
+            raise OSError(f"{path}: link refused")
+        real_path = _final_path(handle)
+        data = source.read(MAX_BACKUP_FILE + 1)
+        if len(data) > MAX_BACKUP_FILE:
+            raise OSError(f"{path}: file too large")
+        yield data, real_path
+
+
+@contextmanager
+def folder_held_open(folder: Path):
+    """Garde un dossier ouvert sans partage de suppression : il ne peut être ni renommé ni supprimé pendant le bloc.
+
+    Keeps a folder open without delete sharing: it can be neither renamed nor deleted during the block.
+    """
+    if not is_windows():
+        yield
+        return
+    handle = _open_handle(str(folder), FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_FLAG_BACKUP_SEMANTICS)
+    try:
+        yield
+    finally:
+        _kernel32().CloseHandle(handle)
+
+
+def create_private_folder(folder: Path) -> None:
+    """Crée un dossier modifiable par les seuls administrateurs, d'un coup (aucun instant où il serait ouvert à tous).
+
+    Creates a folder only administrators can change, in one go (no moment when it would be open to everyone).
+    Hors Windows (tests), dossier ordinaire. / Outside Windows (tests), an ordinary folder.
+    """
+    if not is_windows():
+        folder.mkdir(exist_ok=False)
+        return
+
+    class SECURITY_ATTRIBUTES(ctypes.Structure):
+        _fields_ = [("nLength", wintypes.DWORD), ("lpSecurityDescriptor", ctypes.c_void_p),
+                    ("bInheritHandle", wintypes.BOOL)]
+
+    advapi32 = system_dll("advapi32", use_last_error=True)
+    convert = advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW
+    convert.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p)
+    convert.restype = wintypes.BOOL
+    kernel32 = system_dll("kernel32", use_last_error=True)
+    kernel32.CreateDirectoryW.argtypes = (wintypes.LPCWSTR, ctypes.POINTER(SECURITY_ATTRIBUTES))
+    kernel32.CreateDirectoryW.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = (ctypes.c_void_p,)
+    kernel32.LocalFree.restype = ctypes.c_void_p
+    descriptor = ctypes.c_void_p()
+    if not convert(PRIVATE_FOLDER_SDDL, 1, ctypes.byref(descriptor), None):  # SDDL_REVISION_1
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        attributes = SECURITY_ATTRIBUTES(ctypes.sizeof(SECURITY_ATTRIBUTES), descriptor, False)
+        if not kernel32.CreateDirectoryW(str(folder), ctypes.byref(attributes)):  # échoue s'il existe / fails if it exists
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        kernel32.LocalFree(descriptor)
 
 
 # Dossiers personnels de Windows (Known Folders), où qu'ils aient été déplacés. / Windows personal folders, wherever moved.
@@ -311,6 +448,45 @@ def is_protected_folder(resolved: Path, protected: set[str]) -> bool:
     return any(folder == candidate or folder.startswith(candidate + os.sep) for folder in protected)
 
 
+def checked_leftover(path: Path, protected: set[str]) -> Path | None:
+    """Chemin réel d'un résidu qu'on peut proposer, None s'il est refusé (lien, dossier protégé ou partagé…).
+
+    Real path of a leftover that may be offered, None when it is refused (link, protected or shared folder…).
+    """
+    try:
+        # Un lien ou une jonction au nom de l'application mènerait n'importe où : refusé avant d'être suivi.
+        # A link or junction named after the app could lead anywhere: refused before being followed.
+        if path_is_reparse_point(path):
+            return None
+        resolved = path.resolve(strict=True)
+        # Seul le dernier élément du chemin est vérifié ci-dessus ; ses parents peuvent être résolus, pas lui.
+        # Only the last part of the path is checked above; its parents may be resolved, not it.
+        if os.path.normcase(str(resolved)) != os.path.normcase(str(path.parent.resolve(strict=True) / path.name)):
+            return None
+        if resolved.name in {"", ".", ".."} or any(part.casefold() == "windowsapps" for part in resolved.parts):
+            return None
+        if not (resolved.is_dir() or resolved.is_file()) or path_is_reparse_point(resolved):
+            return None
+        if is_protected_folder(resolved, protected):
+            return None
+        if normalize_name(resolved.name if resolved.is_dir() else resolved.stem) in SHARED_NAMES:
+            return None
+        return resolved
+    except (OSError, ValueError):
+        return None
+
+
+def leftover_unchanged(path: str) -> bool:
+    """Juste avant la Corbeille : le résidu analysé est-il toujours là, au même endroit réel, et toujours acceptable ?
+
+    Right before the Recycle Bin: is the scanned leftover still there, at the same real place, and still acceptable?
+    Entre l'analyse et la confirmation, un dossier parent a pu être remplacé par une jonction vers un autre endroit.
+    Between the scan and the confirmation, a parent folder may have been replaced by a junction to another place.
+    """
+    resolved = checked_leftover(Path(path), protected_folders())
+    return resolved is not None and os.path.normcase(str(resolved)) == os.path.normcase(path)
+
+
 def file_candidates(app: AppEntry) -> list[FileCandidate]:
     """Trouve les résidus probablement propres à l'application sans parcourir récursivement les disques de l'utilisateur ou du système.
 
@@ -324,27 +500,9 @@ def file_candidates(app: AppEntry) -> list[FileCandidate]:
     protected = protected_folders()
 
     def add(path: Path, confidence: str, reason: str) -> None:
-        try:
-            # Un lien ou une jonction au nom de l'application mènerait n'importe où : refusé avant d'être suivi.
-            # A link or junction named after the app could lead anywhere: refused before being followed.
-            if path_is_reparse_point(path):
-                return
-            resolved = path.resolve(strict=True)
-            # Seul le dernier élément du chemin est vérifié ci-dessus ; ses parents peuvent être résolus, pas lui.
-            # Only the last part of the path is checked above; its parents may be resolved, not it.
-            if os.path.normcase(str(resolved)) != os.path.normcase(str(path.parent.resolve(strict=True) / path.name)):
-                return
-            if resolved.name in {"", ".", ".."} or any(part.casefold() == "windowsapps" for part in resolved.parts):
-                return
-            if not (resolved.is_dir() or resolved.is_file()) or path_is_reparse_point(resolved):
-                return
-            if is_protected_folder(resolved, protected):
-                return
-            if normalize_name(resolved.name if resolved.is_dir() else resolved.stem) in SHARED_NAMES:
-                return
+        resolved = checked_leftover(path, protected)
+        if resolved is not None:
             keep_strongest(found, str(resolved).casefold(), FileCandidate(str(resolved), confidence, reason))
-        except (OSError, ValueError):
-            return
 
     # Le dossier d'installation enregistré est le signal le plus fort, mais on ne propose qu'un
     # dossier propre au produit ; jamais un parent partagé comme Program Files.
@@ -485,12 +643,14 @@ def recycle_path(path: str) -> None:
 
 def delete_registry_tree(hive: int, path: str) -> None:
     # La suppression récursive via winreg évite d'invoquer un shell et reste sous la clé de désinstallation choisie.
+    # Même vue du registre que l'analyse et que reg.exe (celle du processus) : jamais une autre clé du même nom.
     # Recursive deletion via winreg avoids invoking a shell and stays under the selected uninstall key.
-    with winreg.OpenKey(hive, path, 0, winreg.KEY_READ | winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY) as key:
+    # Same registry view as the scan and reg.exe (the process's own): never another key with the same name.
+    with winreg.OpenKey(hive, path, 0, winreg.KEY_READ | winreg.KEY_WRITE) as key:
         while winreg.QueryInfoKey(key)[0] > 0:
             child = winreg.EnumKey(key, 0)
             delete_registry_tree(hive, path + "\\" + child)
-    winreg.DeleteKeyEx(hive, path, winreg.KEY_WOW64_64KEY, 0)
+    winreg.DeleteKey(hive, path)
 
 
 def registry_key_exists(hive: int, path: str) -> bool:

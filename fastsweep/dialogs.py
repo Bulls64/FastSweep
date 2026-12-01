@@ -17,7 +17,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QListWidget,
-    QMessageBox,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -33,7 +32,7 @@ from .i18n import STRINGS
 from .models import AppEntry, FileCandidate, RegistryCandidate
 from .theme import colors, theme_stylesheet
 from .uninstall import RESTORE_POINT_ERROR_PREFIX, describe_uninstall_error
-from .widgets import FluentTable, InfoBar, SelectionDelegate
+from .widgets import FluentTable, InfoBar, MessageBox, SelectionDelegate
 from .workers import UninstallQueueWorker
 
 
@@ -334,4 +333,4 @@ class HistoryDialog(FluentDialog):
         try:
             Path(path).write_text(json.dumps(self.events, ensure_ascii=False, indent=2), encoding="utf-8")
         except OSError as exc:
-            QMessageBox.critical(self, self.strings["history_title"], str(exc))
+            MessageBox.critical(self, self.strings["history_title"], str(exc))

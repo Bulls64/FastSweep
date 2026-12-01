@@ -362,13 +362,19 @@ def is_elevated(pid: int) -> bool | None:
         close_handle(handle)
 
 
-def start_command(command: str, cwd: str | None) -> None:
+def start_command(command: str, cwd: str | None, exe_path: str) -> None:
     """Relance un processus avec sa ligne de commande d'origine, sans console ni lien avec FastSweep.
 
     Starts a process again with its original command line, without a console or link to FastSweep.
+    Le programme lancé est toujours ``exe_path`` (le fichier donné par Windows), jamais le premier mot de la ligne de
+    commande : un processus peut réécrire sa propre ligne de commande, et un chemin à espaces sans guillemets
+    (« C:\\Outils\\Mon App\\x.exe ») ferait lancer « C:\\Outils\\Mon.exe » par Windows.
+    The program started is always ``exe_path`` (the file Windows reports), never the first word of the command line:
+    a process can rewrite its own command line, and an unquoted path with spaces ("C:\\Tools\\My App\\x.exe") would
+    make Windows start "C:\\Tools\\My.exe".
     """
-    subprocess.Popen(command, cwd=cwd if cwd and os.path.isdir(cwd) else None, close_fds=True,  # noqa: S603 - sa propre commande
-                     creationflags=CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
+    subprocess.Popen(command, executable=exe_path, cwd=cwd if cwd and os.path.isdir(cwd) else None,  # noqa: S603
+                     close_fds=True, creationflags=CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
 
 
 def start_unelevated(exe_path: str) -> None:

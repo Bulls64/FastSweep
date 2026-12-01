@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QHeaderView, QMessageBox, QProgressBar, QPushButton, QWidget
+from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QHeaderView, QProgressBar, QPushButton, QWidget
 
 from . import processes, winproc
 from .glyphs import glyph_icon
@@ -21,7 +21,7 @@ from .open_apps_page import SETTING_CLOSE_CONFIRM, close_setting, error_text
 from .system import is_windows
 from .table_page import RIGHT, TablePage, bulleted
 from .theme import colors
-from .widgets import CheckTable, InfoBar, SortableItem
+from .widgets import CheckTable, InfoBar, MessageBox, SortableItem
 
 COL_CHECK, COL_RANK, COL_NAME, COL_MEMORY, COL_SHARE, COL_PID, COL_PATH = range(7)
 SETTING_INCLUDE_SYSTEM = "background_include_system"
@@ -231,7 +231,7 @@ class BackgroundPage(TablePage):
         try:
             winproc.start_task_manager()
         except (AttributeError, OSError) as exc:
-            QMessageBox.warning(self, self.t("bg_task_manager"), self.t("bg_task_manager_error").format(error=exc))
+            MessageBox.warning(self, self.t("bg_task_manager"), self.t("bg_task_manager_error").format(error=exc))
 
     def confirm(self, chosen: list[processes.BackgroundProcess], restart: bool) -> bool:
         if not close_setting(self.host.settings, SETTING_CLOSE_CONFIRM):
@@ -256,7 +256,7 @@ class BackgroundPage(TablePage):
             return
         chosen = self.chosen()
         if not chosen:
-            QMessageBox.information(self, self.t("background"), self.t("bg_select"))
+            MessageBox.information(self, self.t("background"), self.t("bg_select"))
             return
         if not self.confirm(chosen, restart):
             return
@@ -279,7 +279,7 @@ class BackgroundPage(TablePage):
         message = self.t("bg_restarted" if restart else "bg_ended").format(count=len(succeeded))
         self.status_label.setText(message)
         if failed:
-            QMessageBox.warning(self, self.t("background"), message + "\n\n" + self.t("bg_failed") + "\n"
+            MessageBox.warning(self, self.t("background"), message + "\n\n" + self.t("bg_failed") + "\n"
                                 + bulleted([f"{r.target.display_name} : {self.reason(r)}" for r in failed]))
         QTimer.singleShot(RELOAD_DELAY_MS, self.load)
 
