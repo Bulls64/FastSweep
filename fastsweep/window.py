@@ -61,6 +61,7 @@ from .open_apps_page import (
     close_setting,
     error_text,
 )
+from .background_page import BackgroundPage
 from .palette import CommandPalette, PaletteHotkey
 from .restore_page import RestorePointsPage
 from .system import is_admin, is_windows, relaunch_as_admin
@@ -266,6 +267,9 @@ class MainWindow(QMainWindow):
         self.open_nav = NavButton()  # repris de CloseAllPython / taken from CloseAllPython
         self.open_nav.clicked.connect(lambda: self.switch_mode("open"))
         side.addWidget(self.open_nav)
+        self.background_nav = NavButton()  # repris de CloseAllPython / taken from CloseAllPython
+        self.background_nav.clicked.connect(lambda: self.switch_mode("background"))
+        side.addWidget(self.background_nav)
         self.restore_nav = NavButton()
         self.restore_nav.clicked.connect(lambda: self.switch_mode("restore"))
         side.addWidget(self.restore_nav)
@@ -346,6 +350,8 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self.apps_page)
         self.open_page = OpenAppsPage(self)
         self.pages.addWidget(self.open_page)
+        self.background_page = BackgroundPage(self)
+        self.pages.addWidget(self.background_page)
         self.restore_page = RestorePointsPage(self)
         self.pages.addWidget(self.restore_page)
         self.settings_page = SettingsPage(self)
@@ -439,7 +445,7 @@ class MainWindow(QMainWindow):
         self.nav_label.setText(self.t("all"))
         self.system_label.setText(self.t("system_section"))
         for button, key in ((self.classic_nav, "classic"), (self.store_nav, "store"), (self.open_nav, "open_apps"),
-                            (self.restore_nav, "restore_points"), (self.settings_nav, "settings"),
+                            (self.background_nav, "background"), (self.restore_nav, "restore_points"), (self.settings_nav, "settings"),
                             (self.restore_backup_btn, "restore_backup"), (self.history_btn, "history")):
             self.label_button(button, self.t(key))
         self.refresh_update_button()
@@ -449,6 +455,9 @@ class MainWindow(QMainWindow):
         elif self.active_page == "open":
             self.page_title.setText(self.t("open_apps"))
             self.page_hint.setText(self.t("open_apps_hint"))
+        elif self.active_page == "background":
+            self.page_title.setText(self.t("background"))
+            self.page_hint.setText(self.t("background_hint"))
         elif self.active_page == "settings":
             self.page_title.setText(self.t("settings"))
             self.page_hint.setText(self.t("settings_hint"))
@@ -490,6 +499,7 @@ class MainWindow(QMainWindow):
             widget.setAccessibleName(self.t(key))
         self.update_check_ui()  # compteur et libellé du bouton / counter and button label
         self.open_page.update_copy()
+        self.background_page.update_copy()
         self.restore_page.update_copy()
         self.settings_page.update_copy()
         if self.palette is not None:
@@ -516,7 +526,7 @@ class MainWindow(QMainWindow):
         """
         c = colors(self.dark)
         for button, name in ((self.classic_nav, "apps"), (self.store_nav, "store"), (self.open_nav, "window"),
-                             (self.restore_nav, "timeline"), (self.settings_nav, "settings")):
+                             (self.background_nav, "memory"), (self.restore_nav, "timeline"), (self.settings_nav, "settings")):
             button.setIcon(glyph_icon(name, c["text"], c["accent"]))  # accent quand la page est active / accent when active
             button.set_accent(QColor(c["accent"]))
         for button, name in ((self.restore_backup_btn, "undo"), (self.history_btn, "history"),
@@ -535,6 +545,7 @@ class MainWindow(QMainWindow):
         self.settings_page.set_theme(self.dark)
         self.restore_page.set_theme(self.dark)
         self.open_page.set_theme(self.dark)
+        self.background_page.set_theme(self.dark)
 
     def apply_theme(self) -> None:
         self.setStyleSheet(theme_stylesheet(self.dark, self._translucent))
@@ -669,6 +680,7 @@ class MainWindow(QMainWindow):
         self.table.setIconSize(QSize(16, 16) if compact else QSize(24, 24))
         self.table.set_compact(compact, COMPACT_ROW_HEIGHT if compact else ROW_HEIGHT)
         self.open_page.set_compact(compact)
+        self.background_page.set_compact(compact)
         self.restore_page.set_compact(compact)
 
     # --- Palette de recherche / Search palette ---------------------------------------------------------
@@ -803,20 +815,22 @@ class MainWindow(QMainWindow):
         return background_opacity()
 
     def switch_mode(self, mode: str) -> None:
-        """Ouvre une page : « classic » ou « store » (liste d'applications), « open », « restore » ou « settings ».
+        """Ouvre une page : « classic » ou « store » (liste d'applications), « open », « background », « restore »
+        ou « settings ».
 
-        Opens a page: "classic" or "store" (application list), "open", "restore" or "settings".
+        Opens a page: "classic" or "store" (application list), "open", "background", "restore" or "settings".
         """
-        page = mode if mode in ("open", "restore", "settings") else "apps"
+        page = mode if mode in ("open", "background", "restore", "settings") else "apps"
         for button, name in ((self.classic_nav, "classic"), (self.store_nav, "store"), (self.open_nav, "open"),
-                             (self.restore_nav, "restore"), (self.settings_nav, "settings")):
+                             (self.background_nav, "background"), (self.restore_nav, "restore"),
+                             (self.settings_nav, "settings")):
             button.setChecked(mode == name)
         list_changed = page == "apps" and self.mode != mode
         if page == self.active_page and not list_changed:
             return
         self.active_page = page
-        self.pages.setCurrentWidget({"apps": self.apps_page, "open": self.open_page, "restore": self.restore_page,
-                                     "settings": self.settings_page}[page])
+        self.pages.setCurrentWidget({"apps": self.apps_page, "open": self.open_page, "background": self.background_page,
+                                     "restore": self.restore_page, "settings": self.settings_page}[page])
         if list_changed:
             self.mode = mode
             self.selected = None
@@ -827,9 +841,11 @@ class MainWindow(QMainWindow):
             self.restore_page.ensure_loaded()
         elif page == "open":
             self.open_page.load()  # les fenêtres changent sans cesse : relues à chaque ouverture / windows keep changing
+        elif page == "background":
+            self.background_page.load()  # les processus aussi / processes too
 
     def focus_search(self) -> None:
-        if self.active_page == "settings":
+        if self.active_page in ("settings", "background"):  # pas de recherche sur ces pages / no search on these pages
             return
         search = {"restore": self.restore_page.search, "open": self.open_page.search}.get(self.active_page, self.search)
         search.setFocus()
@@ -841,6 +857,8 @@ class MainWindow(QMainWindow):
             self.restore_page.load()
         elif self.active_page == "open":
             self.open_page.load()
+        elif self.active_page == "background":
+            self.background_page.load()
         elif self.active_page == "settings":
             return
         else:
@@ -855,7 +873,7 @@ class MainWindow(QMainWindow):
             self.restore_page.delete_checked()
         elif self.active_page == "open":
             self.open_page.close_checked()
-        elif self.active_page == "settings":
+        elif self.active_page in ("settings", "background"):
             return
         else:
             self.uninstall_selection()
@@ -906,6 +924,7 @@ class MainWindow(QMainWindow):
         self.update_action_buttons()
         self.restore_page.set_busy(busy)
         self.open_page.set_busy(busy)
+        self.background_page.set_busy(busy)
         if busy:
             self.status_label.setText(self.t("busy"))
 

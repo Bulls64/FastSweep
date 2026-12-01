@@ -55,6 +55,11 @@ FastSweep lists the desktop programs and Microsoft Store apps installed on your 
 - **Close folders** closes every File Explorer window while the desktop and taskbar keep running; **Restart File Explorer** brings back a frozen taskbar. As administrator, FastSweep lets Windows restart it with your normal rights and never starts it itself.
 - Before an uninstall, FastSweep offers to close the programs still running from the app's folder, which often make uninstallers fail or leave locked files (can be turned off).
 
+**Background processes** (from [CloseAllPython](https://github.com/Bulls64/CloseAllPython))
+- The **Background** page lists the 10 processes without any window that use the most memory (private working set, the Task Manager's "Memory" column), with their rank, a bar relative to the largest, PID and location, plus how many background processes there are and their total memory.
+- Helper processes started by an application that has a window (a browser's, Steam's) stay with it. Windows processes are hidden unless you check *Include Windows processes*; they are then marked "Windows".
+- The list is read in one system call that opens no process, so it works without administrator rights. The page is for looking only: nothing is closed from it.
+
 **Restore points**
 - A dedicated page lists the system restore points, newest first, with search and checkboxes.
 - Delete the points you no longer need, or create a new one.
@@ -151,7 +156,7 @@ py -m unittest discover -s tests -v
 | `fastsweep/about.py` | About section of Settings |
 | `fastsweep/settings_page.py` | Settings page |
 | `fastsweep/palette.py` | Search palette and its global shortcut |
-| `fastsweep/window.py`, `open_apps_page.py`, `restore_page.py`, `dialogs.py` | Interface |
+| `fastsweep/window.py`, `open_apps_page.py`, `background_page.py`, `restore_page.py`, `dialogs.py` | Interface |
 | `fastsweep/widgets.py`, `theme.py`, `glyphs.py`, `backdrop.py` | WinUI components, themes, icons, Acrylic |
 | `fastsweep/i18n.py` | English and French texts |
 | `tests/` | Unit and interface tests |
@@ -197,6 +202,11 @@ FastSweep liste les programmes classiques et les applications Microsoft Store in
 - Windows reste utilisable : les processus du shell (Explorateur, TextInputHost…) ne sont jamais fermés, et chaque processus est vérifié par son heure de création avant d'agir, pour ne jamais arrêter un PID réutilisé.
 - **Fermer les dossiers** ferme toutes les fenêtres de l'Explorateur sans toucher au bureau ni à la barre des tâches ; **Redémarrer l'Explorateur** fait revenir une barre des tâches figée. En administrateur, FastSweep laisse Windows le relancer avec vos droits normaux et ne le lance jamais lui-même.
 - Avant une désinstallation, FastSweep propose de fermer les programmes qui tournent encore depuis le dossier de l'application ; ils font souvent échouer les désinstalleurs ou laissent des fichiers verrouillés (désactivable).
+
+**Processus en arrière-plan** (repris de [CloseAllPython](https://github.com/Bulls64/CloseAllPython))
+- La page **Arrière-plan** liste les 10 processus sans aucune fenêtre qui utilisent le plus de mémoire (jeu de travail privé, la colonne « Mémoire » du Gestionnaire des tâches), avec leur rang, une barre relative au plus gros, le PID et l'emplacement, ainsi que le nombre de processus en arrière-plan et leur mémoire totale.
+- Les processus annexes lancés par une application qui a une fenêtre (ceux d'un navigateur, de Steam) restent avec elle. Les processus de Windows sont masqués sauf si vous cochez *Inclure les processus de Windows* ; ils sont alors signalés « Windows ».
+- La liste est lue d'un seul appel système qui n'ouvre aucun processus : elle fonctionne sans droits administrateur. Cette page sert à consulter : rien n'est fermé depuis elle.
 
 **Points de restauration**
 - Une page dédiée liste les points de restauration du système, du plus récent au plus ancien, avec recherche et cases à cocher.
@@ -294,7 +304,7 @@ py -m unittest discover -s tests -v
 | `fastsweep/about.py` | Section « À propos » des Réglages |
 | `fastsweep/settings_page.py` | Page Réglages |
 | `fastsweep/palette.py` | Palette de recherche et son raccourci global |
-| `fastsweep/window.py`, `open_apps_page.py`, `restore_page.py`, `dialogs.py` | Interface |
+| `fastsweep/window.py`, `open_apps_page.py`, `background_page.py`, `restore_page.py`, `dialogs.py` | Interface |
 | `fastsweep/widgets.py`, `theme.py`, `glyphs.py`, `backdrop.py` | Composants WinUI, thèmes, icônes, Acrylic |
 | `fastsweep/i18n.py` | Textes français et anglais |
 | `tests/` | Tests unitaires et d'interface |

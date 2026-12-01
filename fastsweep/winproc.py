@@ -15,6 +15,7 @@ import ntpath
 import os
 import subprocess
 from ctypes import wintypes
+from dataclasses import dataclass
 from functools import lru_cache
 
 from .system import is_admin, system_directory, system_dll
@@ -191,6 +192,97 @@ def process_table() -> dict[int, tuple[int, str]]:
     finally:
         close_handle(snapshot)
     return table
+
+
+# --- Tous les processus et leur mémoire / Every process and its memory ------------------------------------------
+
+SYSTEM_PROCESS_INFORMATION_CLASS = 5
+STATUS_INFO_LENGTH_MISMATCH = 0xC0000004
+
+
+class UNICODE_STRING(ctypes.Structure):
+    _fields_ = [("Length", wintypes.USHORT), ("MaximumLength", wintypes.USHORT), ("Buffer", ctypes.c_void_p)]
+
+
+class SYSTEM_PROCESS_INFORMATION(ctypes.Structure):
+    """Début de l'enregistrement que NtQuerySystemInformation rend pour chaque processus (winternl.h).
+
+    Leading part of the record NtQuerySystemInformation returns for each process (winternl.h).
+    """
+
+    _fields_ = [
+        ("NextEntryOffset", wintypes.ULONG),
+        ("NumberOfThreads", wintypes.ULONG),
+        ("WorkingSetPrivateSize", ctypes.c_longlong),
+        ("HardFaultCount", wintypes.ULONG),
+        ("NumberOfThreadsHighWatermark", wintypes.ULONG),
+        ("CycleTime", ctypes.c_ulonglong),
+        ("CreateTime", ctypes.c_longlong),
+        ("UserTime", ctypes.c_longlong),
+        ("KernelTime", ctypes.c_longlong),
+        ("ImageName", UNICODE_STRING),
+        ("BasePriority", ctypes.c_long),
+        ("UniqueProcessId", ctypes.c_void_p),
+        ("InheritedFromUniqueProcessId", ctypes.c_void_p),
+        ("HandleCount", wintypes.ULONG),
+        ("SessionId", wintypes.ULONG),
+        ("UniqueProcessKey", ctypes.c_size_t),
+        ("PeakVirtualSize", ctypes.c_size_t),
+        ("VirtualSize", ctypes.c_size_t),
+        ("PageFaultCount", wintypes.ULONG),
+        ("PeakWorkingSetSize", ctypes.c_size_t),
+        ("WorkingSetSize", ctypes.c_size_t),
+    ]
+
+
+@dataclass(frozen=True)
+class SystemProcess:
+    pid: int
+    ppid: int
+    name: str  # nom de l'image (« OneDrive.exe ») ; vide pour le processus inactif / image name; empty for the idle process
+    created: int  # même valeur FILETIME que creation_time() / same FILETIME value as creation_time()
+    private_memory: int  # jeu de travail privé en octets (colonne « Mémoire » du Gestionnaire des tâches) / private working set
+    session: int = 0
+
+
+@lru_cache(maxsize=None)
+def _ntdll():
+    n = system_dll("ntdll")
+    _proto(n.NtQuerySystemInformation, ctypes.c_ulong, wintypes.ULONG, ctypes.c_void_p, wintypes.ULONG,
+           ctypes.POINTER(wintypes.ULONG))
+    return n
+
+
+def system_processes() -> list[SystemProcess]:
+    """Tous les processus et leur mémoire, lus d'un seul appel qui n'ouvre aucun processus.
+
+    Every process and its memory, read in one call that opens no process.
+    Couvre donc aussi les services et les processus des autres utilisateurs, même sans droits administrateur.
+    So it also covers services and other users' processes, even without administrator rights.
+    """
+    size = 512 * 1024
+    for _ in range(8):  # la liste peut grandir entre la mesure et la lecture / the list can grow in between
+        buffer = ctypes.create_string_buffer(size)
+        needed = wintypes.ULONG(0)
+        status = _ntdll().NtQuerySystemInformation(SYSTEM_PROCESS_INFORMATION_CLASS, buffer, size, ctypes.byref(needed))
+        if status == STATUS_INFO_LENGTH_MISMATCH:
+            size = max(size * 2, needed.value + 64 * 1024)
+            continue
+        if status:
+            raise OSError(f"NtQuerySystemInformation failed (status 0x{status:08X})")
+        break
+    else:
+        raise OSError("the process list keeps growing")
+    found, offset = [], 0
+    while True:
+        info = SYSTEM_PROCESS_INFORMATION.from_buffer(buffer, offset)
+        image = info.ImageName
+        name = ctypes.wstring_at(image.Buffer, image.Length // 2) if image.Buffer and image.Length else ""
+        found.append(SystemProcess(info.UniqueProcessId or 0, info.InheritedFromUniqueProcessId or 0, name,
+                                   info.CreateTime, max(0, info.WorkingSetPrivateSize), info.SessionId))
+        if not info.NextEntryOffset:
+            return found
+        offset += info.NextEntryOffset
 
 
 def session_of(pid: int) -> int | None:

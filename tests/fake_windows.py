@@ -5,6 +5,8 @@ In-memory fake Windows replacing ``fastsweep.winproc``, to test the logic on any
 import ntpath
 import types
 
+from fastsweep.winproc import SystemProcess
+
 
 class FakeWinError(OSError):
     def __init__(self, code):
@@ -23,9 +25,10 @@ class FakeSystem:
         self.admin = False
         self.descriptions = {}
 
-    def add_process(self, pid, path, created=1000, ppid=0, exits_on_close=True, deny=False, memory=0, session=1):
+    def add_process(self, pid, path, created=1000, ppid=0, exits_on_close=True, deny=False, memory=0, session=1, name=None):
         self.processes[pid] = {"path": path, "created": created, "ppid": ppid, "alive": True,
-                               "exits_on_close": exits_on_close, "deny": deny, "memory": memory, "session": session}
+                               "exits_on_close": exits_on_close, "deny": deny, "memory": memory, "session": session,
+                               "name": ntpath.basename(path or "") if name is None else name}
 
     def add_window(self, hwnd, pid, title, task=True, cls="", visible=True):
         self.windows.append({"hwnd": hwnd, "pid": pid, "title": title, "task": task, "cls": cls, "visible": visible})
@@ -99,6 +102,9 @@ class FakeSystem:
         mod.session_of = session_of
         mod.current_session = lambda: 1
         mod.private_memory = lambda pid: system.processes.get(pid, {}).get("memory") or None
+        mod.system_processes = lambda: [
+            SystemProcess(pid, p["ppid"], p["name"], p["created"], p["memory"], p["session"])
+            for pid, p in system.processes.items() if p["alive"]]
         mod.file_description = lambda path: system.descriptions.get(path, "")
         mod.is_admin = lambda: system.admin
         mod.start_explorer = system.start_explorer

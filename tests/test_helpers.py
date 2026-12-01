@@ -21,7 +21,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 from PySide6.QtTest import QTest
 from fastsweep import backdrop, cleanup, dialogs, glyphs, history, i18n, icons, inventory, models, system, theme, uninstall, widgets, workers
-from fastsweep import about, open_apps_page, palette, processes, restore_page, restore_points, signing, update_ui, updater
+from fastsweep import about, background_page, open_apps_page, palette, processes, restore_page, restore_points, signing, update_ui, updater
 from fastsweep import window as main_window
 from fake_windows import FakeSystem
 
@@ -1331,6 +1331,90 @@ class HelperTests(unittest.TestCase):
     def open_rows(self, window):
         page = window.open_page
         return {page.table.item(row, open_apps_page.COL_NAME).text(): row for row in range(page.table.rowCount())}
+
+    # --- Arrière-plan / Background ----------------------------------------------------------------
+
+    def background_window(self, system):
+        from contextlib import ExitStack
+        stack = ExitStack()
+        stack.enter_context(patch.object(processes, "api", system.module()))
+        for module in (background_page, main_window):
+            stack.enter_context(patch.object(module, "is_windows", return_value=True))
+        self.addCleanup(stack.close)
+        window = self.checkbox_window()
+        self.addCleanup(window.close)
+        window.switch_mode("background")
+        self.wait_for_workers(window)
+        return window
+
+    def background_desktop(self):
+        system = self.fake_desktop()
+        mb = 1024 * 1024
+        system.add_process(300, r"C:\Program Files\Steam\steam.exe", created=300, memory=250 * mb)
+        system.add_process(20, r"C:\Windows\System32\svchost.exe", created=20, memory=60 * mb)
+        system.add_process(600, r"C:\Tools\tiny.exe", created=600, memory=1 * mb)
+        system.add_process(101, r"C:\Windows\notepad.exe", created=112, ppid=100, memory=900 * mb)  # annexe / helper
+        system.descriptions[r"C:\Program Files\Steam\steam.exe"] = "Steam"
+        return system
+
+    def background_rows(self, window):
+        table = window.background_page.table
+        return [table.item(row, background_page.COL_NAME).text() for row in range(table.rowCount())]
+
+    def test_background_page_lists_windowless_processes_by_memory(self):
+        window = self.background_window(self.background_desktop())
+        page = window.background_page
+        self.assertIs(window.pages.currentWidget(), page)
+        self.assertTrue(window.background_nav.isChecked())
+        self.assertEqual(window.page_title.text(), window.t("background"))
+        # Ni Bloc-notes (fenêtre) ni son annexe, ni FastSweep, ni les processus de Windows.
+        # Neither Notepad (window) nor its helper, nor FastSweep, nor the Windows processes.
+        self.assertEqual(self.background_rows(window), ["Steam", "tiny"])
+        self.assertEqual(page.table.item(0, background_page.COL_RANK).text(), "1")
+        self.assertEqual(page.table.item(0, background_page.COL_PID).text(), "300")
+        self.assertEqual(page.table.item(0, background_page.COL_PATH).text(), r"C:\Program Files\Steam\steam.exe")
+        self.assertIsNotNone(page.table.cellWidget(0, background_page.COL_SHARE))
+        self.assertEqual(page.summary_label.text(), window.t("bg_top_many").format(count=2) + " · " + window.t("bg_count_many").format(
+            count=2, total=background_page.format_size(251 * 1024 * 1024, window.lang)))
+        self.assertFalse(page.empty_label.isVisible())
+
+    def test_background_page_can_include_windows_processes(self):
+        window = self.background_window(self.background_desktop())
+        page = window.background_page
+        page.include_system_check.setChecked(True)
+        self.wait_for_workers(window)
+        rows = self.background_rows(window)
+        self.assertIn(f"{window.t('bg_windows')} · svchost", rows)
+        self.assertTrue(window.settings.value(background_page.SETTING_INCLUDE_SYSTEM, type=bool))
+        page.include_system_check.setChecked(False)
+        self.wait_for_workers(window)
+        self.assertEqual(self.background_rows(window), ["Steam", "tiny"])
+
+    def test_background_page_reloads_with_f5_and_shows_errors(self):
+        system = self.background_desktop()
+        window = self.background_window(system)
+        system.add_process(700, r"C:\Tools\big.exe", created=700, memory=2000 * 1024 * 1024)
+        window.refresh_current()  # F5
+        self.wait_for_workers(window)
+        self.assertEqual(self.background_rows(window)[0], "big")
+        with patch.object(processes, "read_background", side_effect=OSError("denied")):
+            window.refresh_current()
+            self.wait_for_workers(window)
+        page = window.background_page
+        self.assertEqual(page.empty_label.text(), window.t("bg_error").format(error="denied"))
+        self.assertTrue(page.table.isHidden())
+        window.delete_current()  # Suppr ne fait rien ici / Del does nothing here
+        window.focus_search()
+        window.set_compact(True)
+        self.assertEqual(page.row_height, 32)
+        self.assertTrue(page.hint_bar.isHidden())
+
+    def test_background_page_outside_windows(self):
+        window = self.checkbox_window()
+        self.addCleanup(window.close)
+        with patch.object(background_page, "is_windows", return_value=False):
+            window.switch_mode("background")
+        self.assertEqual(window.background_page.empty_label.text(), window.t("unavailable"))
 
     # --- Mode compact / Compact mode ---------------------------------------------------------------
 

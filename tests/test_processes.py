@@ -323,6 +323,99 @@ class RestartExplorerTests(FakeWindowsTestCase):
         self.assertEqual(processes.restart_explorer(sleep=sleep, clock=self.clock), "restarted")
 
 
+MB = 1024 * 1024
+
+
+class BackgroundTests(unittest.TestCase):
+    """Page « Arrière-plan » : mêmes cas que les tests de CloseAllPython. / "Background" page: same cases as CloseAllPython's tests."""
+
+    def setUp(self):
+        system = self.system = FakeSystem()
+        system.add_process(0, None, name="", memory=0)
+        system.add_process(4, None, name="System", memory=2 * MB)
+        system.add_process(90, None, name="Memory Compression", memory=900 * MB)
+        system.add_process(10, r"C:\Windows\explorer.exe", memory=150 * MB)
+        system.add_process(20, r"C:\Windows\System32\svchost.exe", memory=60 * MB)
+        system.add_process(100, r"C:\Program Files\Google\Chrome\chrome.exe", created=1, memory=400 * MB)
+        system.add_process(101, r"C:\Program Files\Google\Chrome\chrome.exe", created=2, ppid=100, memory=700 * MB)
+        system.add_process(200, r"C:\Users\me\OneDrive\OneDrive.exe", created=3, memory=120 * MB)
+        system.add_process(300, r"C:\Program Files\Steam\steam.exe", created=4, memory=250 * MB)
+        system.add_process(400, r"C:\Windows\System32\ApplicationFrameHost.exe", memory=30 * MB)
+        system.add_process(401, r"C:\Program Files\WindowsApps\Calc\Calculator.exe", memory=40 * MB)
+        system.add_process(500, r"C:\Program Files\Defender\MsMpEng.exe", memory=300 * MB, deny=True)
+        system.add_process(600, r"C:\Tools\tiny.exe", created=6, memory=1 * MB)
+        system.add_window(1, 100, "Inbox - Chrome")
+        system.add_window(2, 400, "Calculator")
+        system.uwp[2] = 401
+        system.descriptions[r"C:\Users\me\OneDrive\OneDrive.exe"] = "Microsoft OneDrive"
+        patcher = patch.object(processes, "api", system.module())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def report(self, **options):
+        return processes.background_processes(processes.list_windows(), **options)
+
+    def names(self, report):
+        return [p.name for p in report.top]
+
+    def test_top_is_sorted_and_skips_windowed_apps_and_windows(self):
+        report = self.report()
+        # chrome.exe (la fenêtre et son annexe), l'hôte UWP et son application, et Windows sont écartés.
+        # chrome.exe (the window and its helper), the UWP host and its app, and Windows are left out.
+        self.assertEqual(self.names(report), ["MsMpEng.exe", "steam.exe", "OneDrive.exe", "tiny.exe"])
+        self.assertEqual(report.top[0].memory, 300 * MB)
+        self.assertEqual(report.count, 4)
+        self.assertEqual(report.total, (300 + 250 + 120 + 1) * MB)
+
+    def test_paths_names_and_access_denied(self):
+        by_name = {p.name: p for p in self.report().top}
+        self.assertEqual(by_name["steam.exe"].exe_path, r"C:\Program Files\Steam\steam.exe")
+        self.assertEqual(by_name["steam.exe"].display_name, "steam")
+        self.assertEqual(by_name["OneDrive.exe"].display_name, "Microsoft OneDrive")
+        self.assertIsNone(by_name["MsMpEng.exe"].exe_path)  # listé quand même avec son nom / still listed with its name
+        self.assertEqual(by_name["MsMpEng.exe"].display_name, "MsMpEng")
+
+    def test_windows_processes_on_request(self):
+        report = self.report(include_system=True)
+        self.assertEqual(self.names(report)[:3], ["Memory Compression", "MsMpEng.exe", "steam.exe"])
+        self.assertIn("explorer.exe", self.names(report))
+        self.assertEqual({p.name for p in report.top if p.protected},
+                         {"Memory Compression", "explorer.exe", "svchost.exe", "System"})
+        self.assertNotIn("", self.names(report))  # le processus inactif / the idle process
+        self.assertIsNone(report.top[0].exe_path)
+
+    def test_limit(self):
+        self.assertEqual(len(self.report(include_system=True, limit=3).top), 3)
+        for pid in range(1000, 1020):
+            self.system.add_process(pid, rf"C:\Bg\app{pid}.exe", memory=pid)
+        self.assertEqual(len(self.report().top), processes.BACKGROUND_LIMIT)
+
+    def test_same_executable_without_a_parent_window_is_listed(self):
+        # Un service Python ne doit pas disparaître parce qu'un programme Python a une fenêtre.
+        # A Python service must not vanish because a Python program has a window.
+        self.system.add_process(700, r"C:\Python\python.exe", created=7, memory=30 * MB)
+        self.system.add_process(701, r"C:\Python\python.exe", created=8, ppid=20, memory=900 * MB)
+        self.system.add_window(7, 700, "IDLE Shell")
+        report = self.report()
+        self.assertEqual((report.top[0].pid, report.top[0].memory), (701, 900 * MB))
+        self.assertNotIn(700, [p.pid for p in report.top])
+
+    def test_helpers_of_helpers_stay_with_the_application_but_not_a_reused_pid(self):
+        self.system.add_process(102, r"C:\Program Files\Google\Chrome\chrome.exe", created=9, ppid=101, memory=50 * MB)
+        # Parent créé après l'enfant : le PID 100 a été repris, ce n'est pas son parent.
+        # Parent created after the child: PID 100 was reused, it is not its parent.
+        self.system.add_process(800, r"C:\Tools\orphan.exe", created=0.5, ppid=100, memory=80 * MB)
+        names = self.names(self.report())
+        self.assertNotIn("chrome.exe", names)
+        self.assertIn("orphan.exe", names)
+
+    def test_fastsweep_itself_is_never_listed(self):
+        self.system.add_process(ME, r"C:\Tools\FastSweep.exe", created=5, memory=999 * MB)
+        report = processes.read_background()
+        self.assertNotIn(ME, [p.pid for p in report.top])
+        self.assertEqual(self.names(report)[0], "MsMpEng.exe")
+
+
 @unittest.skipUnless(sys.platform == "win32", "Win32 réel : Windows uniquement / real Win32: Windows only")
 class RealWindowsTests(unittest.TestCase):
     """Appels ctypes réels (x64 et ARM64 dans la CI) : rien n'est fermé, seulement lu.
@@ -362,6 +455,19 @@ class RealWindowsTests(unittest.TestCase):
         self.assertNotIn(os.getpid(), {target.pid for target in apps})
         self.assertGreaterEqual(protected, 0)
         self.assertTrue(winproc.explorer_path().casefold().endswith("\\explorer.exe"))
+
+    def test_system_processes_and_background_report(self):
+        from fastsweep import winproc
+        table = {p.pid: p for p in winproc.system_processes()}
+        me = table[os.getpid()]
+        self.assertEqual(me.name.casefold(), os.path.basename(sys.executable).casefold())
+        self.assertGreater(me.private_memory, 0)
+        self.assertGreater(me.created, 0)
+        self.assertIn(4, table)  # System
+        report = processes.read_background(include_system=True)
+        self.assertLessEqual(len(report.top), processes.BACKGROUND_LIMIT)
+        self.assertGreaterEqual(report.count, len(report.top))
+        self.assertNotIn(os.getpid(), [p.pid for p in report.top])
 
     def test_global_hotkey_registration(self):
         from fastsweep import winproc

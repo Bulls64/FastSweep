@@ -181,6 +181,101 @@ def open_applications() -> tuple[list[Target], int]:
     return closable, len(targets) - len(closable)
 
 
+# --- Processus en arrière-plan (repris de CloseAllPython) / Background processes (taken from CloseAllPython) -------
+
+# Entrées du noyau et du gestionnaire de mémoire : partie de Windows, sans fichier exécutable.
+# Kernel and memory manager entries: part of Windows, no executable file.
+SYSTEM_IMAGE_NAMES = frozenset({"", "system", "secure system", "registry", "memory compression", "memcompression"})
+BACKGROUND_LIMIT = 10
+
+
+@dataclass(frozen=True)
+class BackgroundProcess:
+    pid: int
+    name: str  # nom de l'image (« OneDrive.exe ») / image name ("OneDrive.exe")
+    memory: int  # jeu de travail privé en octets / private working set in bytes
+    exe_path: str | None  # None si Windows refuse de le dire / None if Windows will not tell
+    protected: bool  # partie de Windows / part of Windows
+    description: str = ""  # FileDescription de l'exécutable / of the executable
+
+    @property
+    def app_name(self) -> str:
+        return ntpath.splitext(self.name)[0] or self.name
+
+    @property
+    def display_name(self) -> str:
+        return self.description or self.app_name or f"PID {self.pid}"
+
+
+@dataclass(frozen=True)
+class BackgroundReport:
+    top: list  # les BackgroundProcess qui utilisent le plus de mémoire, du plus gros au plus petit / largest first
+    count: int  # processus en arrière-plan comptés / background processes counted
+    total: int  # leur mémoire, en octets / their memory, in bytes
+
+
+def background_processes(windows: list[WindowInfo], include_system: bool = False, limit: int = BACKGROUND_LIMIT,
+                         exclude_pids: frozenset[int] = frozenset()) -> BackgroundReport:
+    """Les processus sans aucune fenêtre, ceux qui utilisent le plus de mémoire d'abord.
+
+    The processes without any window, those using the most memory first.
+    Un processus est en arrière-plan s'il n'a pas de fenêtre dans ``windows`` et n'a pas été lancé par une
+    application qui en a une : les processus annexes d'un navigateur ou de Steam restent avec lui. Un processus de
+    Windows ne compte jamais comme une telle application (l'Explorateur lance presque tout). La mémoire est le jeu de
+    travail privé, la colonne « Mémoire » du Gestionnaire des tâches. Les processus de Windows sont écartés sauf avec
+    ``include_system`` ; ceux de ``exclude_pids`` (FastSweep lui-même) le sont toujours.
+    A process is in the background when it has no window in ``windows`` and was not started by an application that
+    has one: a browser's or Steam's helper processes stay with it. A Windows process never counts as such an
+    application (Explorer starts nearly everything). Memory is the private working set, the Task Manager's "Memory"
+    column. Windows processes are left out unless ``include_system``; those of ``exclude_pids`` (FastSweep itself)
+    always are.
+    """
+    table = api.system_processes()
+    by_pid = {p.pid: p for p in table}
+    windowed = {w.pid for w in windows} | {w.hwnd_pid for w in windows}
+    owners = {pid for pid in windowed if pid in by_pid and not is_protected(pid, by_pid[pid].name)}
+
+    def started_by_an_owner(process) -> bool:
+        child = process
+        for _ in range(32):
+            parent = by_pid.get(child.ppid)
+            # Un parent créé après son enfant est un autre processus qui a repris le PID.
+            # A parent created after its child is another process that reused the PID.
+            if parent is None or parent.pid == child.pid or (parent.created and child.created
+                                                              and parent.created > child.created):
+                return False
+            if parent.pid in owners:
+                return True
+            child = parent
+        return False
+
+    found = []
+    for process in table:
+        name = process.name.lower()
+        if process.pid == 0 or process.pid in windowed or process.pid in exclude_pids or started_by_an_owner(process):
+            continue
+        protected = process.pid in SYSTEM_PIDS or name in PROTECTED_EXECUTABLES or name in SYSTEM_IMAGE_NAMES
+        if protected and not include_system:
+            continue
+        found.append((process, protected))
+    found.sort(key=lambda item: (-item[0].private_memory, item[0].name.casefold(), item[0].pid))
+    top = []
+    for process, protected in found[:limit]:
+        path, created = api.process_info(process.pid) if process.name.lower() not in SYSTEM_IMAGE_NAMES else (None, 0)
+        if created and process.created and created != process.created:
+            path = None  # PID réutilisé entre-temps : pas le chemin d'un autre programme / PID reused meanwhile
+        description = api.file_description(path) if path else ""
+        top.append(BackgroundProcess(process.pid, process.name or f"PID {process.pid}", process.private_memory, path,
+                                     protected, description))
+    return BackgroundReport(top, len(found), sum(process.private_memory for process, _ in found))
+
+
+def read_background(include_system: bool = False) -> BackgroundReport:
+    """Lecture complète pour la page « Arrière-plan » (hors de l'interface). / Full read for the "Background" page (off the UI)."""
+    own = own_pids()
+    return background_processes(list_windows(own), include_system, exclude_pids=own)
+
+
 def _inside(path: str, folder: str) -> bool:
     path, folder = ntpath.normcase(ntpath.normpath(path)), ntpath.normcase(ntpath.normpath(folder)).rstrip("\\")
     return path.startswith(folder + "\\")
