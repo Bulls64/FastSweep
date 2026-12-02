@@ -111,7 +111,12 @@ FastSweep lists the desktop programs and Microsoft Store apps installed on your 
 
 ### Download
 
-Two executables are attached to each [release](https://github.com/Bulls64/FastSweep/releases): `FastSweep.exe` for usual PCs (x64) and `FastSweep-arm64.exe`, native for Windows on ARM PCs (Snapdragon…). Download the one for your PC and run it, no installation needed. On an ARM PC, the x64 version also works, emulated, and switches to the native version at its next update. Once installed, FastSweep updates itself from these releases (see **Updates from GitHub** above). Only the downloaded executable can replace itself: a copy run from source reports new versions but does not install them, and the update needs write access to the folder holding `FastSweep.exe`.
+Each [release](https://github.com/Bulls64/FastSweep/releases) offers two ways to get FastSweep:
+
+- **Installer** (`FastSweep-Setup.exe`): at the start it asks whether to install FastSweep **for all users** (in Program Files, administrator rights needed; nobody can then change the exe without these rights) or **for you only** (in `%LOCALAPPDATA%\Programs`, no rights needed). It adds a Start menu shortcut (desktop one optional), an entry in Installed apps, and installs the native version on Windows on ARM PCs. Updates download the new installer and run it silently in the same mode, then restart FastSweep. Uninstalling keeps your settings, history and registry backups unless you choose to delete them.
+- **Portable executables**: `FastSweep.exe` for usual PCs (x64) and `FastSweep-arm64.exe`, native for Windows on ARM PCs (Snapdragon…). Download the one for your PC and run it, no installation. On an ARM PC, the x64 version also works, emulated, and switches to the native version at its next update. A portable copy replaces itself when it updates, so it needs write access to its folder.
+
+Either way, FastSweep updates itself from these releases (see **Updates from GitHub** above). A copy run from source reports new versions but does not install them.
 
 ### Running from source
 
@@ -127,6 +132,8 @@ py main.py
 Run `build.bat` by double-clicking it or from a terminal. It checks Python, installs the dependencies and PyInstaller if needed, runs the tests, then builds `dist\FastSweep.exe`. Use `build.bat --sans-tests` to skip the tests. The exe takes the architecture of the Python used: an ARM64 Python (3.11 or later) on a Windows on ARM PC builds a native ARM64 exe.
 
 `build.ps1` does the same thing (`-SansTests` to skip the tests). If PowerShell refuses to run it because it is not signed, use `build.bat` or `powershell -ExecutionPolicy Bypass -File .\build.ps1`.
+
+The installer is built with [Inno Setup](https://jrsoftware.org/isinfo.php) 6.3 or later: put `FastSweep.exe` and `FastSweep-arm64.exe` in `dist`, then run `installer\build-installer.ps1 -DistDir dist` (it takes the version from `fastsweep/__init__.py`). The release workflow does it on GitHub and tries the installer for real (`installer\test-installer.ps1`) before attaching it.
 
 ### Keyboard shortcuts
 
@@ -271,7 +278,12 @@ FastSweep liste les programmes classiques et les applications Microsoft Store in
 
 ### Téléchargement
 
-Deux exécutables sont joints à chaque [release](https://github.com/Bulls64/FastSweep/releases) : `FastSweep.exe` pour les PC courants (x64) et `FastSweep-arm64.exe`, natif pour les PC Windows sur ARM (Snapdragon…). Téléchargez celui de votre PC et lancez-le, sans installation. Sur un PC ARM, la version x64 fonctionne aussi, en émulation, et passe à la version native à sa prochaine mise à jour. Ensuite, FastSweep se met à jour tout seul depuis ces releases (voir **Mises à jour depuis GitHub** ci-dessus). Seul l'exécutable téléchargé peut se remplacer lui-même : une copie lancée depuis les sources signale les nouvelles versions sans les installer, et la mise à jour demande l'accès en écriture au dossier qui contient `FastSweep.exe`.
+Chaque [release](https://github.com/Bulls64/FastSweep/releases) propose deux façons d'obtenir FastSweep :
+
+- **Installateur** (`FastSweep-Setup.exe`) : au début, il demande s'il faut installer FastSweep **pour tous les utilisateurs** (dans Program Files, droits administrateur nécessaires ; personne ne peut ensuite modifier l'exe sans ces droits) ou **pour vous seulement** (dans `%LOCALAPPDATA%\Programs`, sans droits). Il ajoute un raccourci dans le menu Démarrer (et sur le bureau en option), une entrée dans les Applications installées, et installe la version native sur les PC Windows sur ARM. Les mises à jour téléchargent le nouvel installateur et le lancent en silence dans le même mode, puis relancent FastSweep. La désinstallation garde vos réglages, l'historique et les sauvegardes du registre, sauf si vous choisissez de les supprimer.
+- **Exécutables portables** : `FastSweep.exe` pour les PC courants (x64) et `FastSweep-arm64.exe`, natif pour les PC Windows sur ARM (Snapdragon…). Téléchargez celui de votre PC et lancez-le, sans installation. Sur un PC ARM, la version x64 fonctionne aussi, en émulation, et passe à la version native à sa prochaine mise à jour. Une copie portable se remplace elle-même lors d'une mise à jour : elle demande l'accès en écriture à son dossier.
+
+Dans les deux cas, FastSweep se met à jour tout seul depuis ces releases (voir **Mises à jour depuis GitHub** ci-dessus). Une copie lancée depuis les sources signale les nouvelles versions sans les installer.
 
 ### Lancer depuis les sources
 
@@ -287,6 +299,8 @@ py main.py
 Lancez `build.bat`, par double-clic ou dans un terminal. Il vérifie Python, installe au besoin les dépendances et PyInstaller, lance les tests, puis construit `dist\FastSweep.exe`. `build.bat --sans-tests` saute les tests. L'exe prend l'architecture du Python utilisé : un Python ARM64 (3.11 ou plus) sur un PC Windows sur ARM construit un exe ARM64 natif.
 
 `build.ps1` fait la même chose (`-SansTests` pour sauter les tests). Si PowerShell refuse de le lancer parce qu'il n'est pas signé, utilisez `build.bat` ou `powershell -ExecutionPolicy Bypass -File .\build.ps1`.
+
+L'installateur se construit avec [Inno Setup](https://jrsoftware.org/isinfo.php) 6.3 ou plus récent : mettez `FastSweep.exe` et `FastSweep-arm64.exe` dans `dist`, puis lancez `installer\build-installer.ps1 -DistDir dist` (il prend la version dans `fastsweep/__init__.py`). Le workflow de release le fait sur GitHub et essaie vraiment l'installateur (`installer\test-installer.ps1`) avant de le joindre.
 
 ### Raccourcis clavier
 

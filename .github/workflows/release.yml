@@ -4,6 +4,8 @@
 # le joint aussi à cette release (utile quand le workflow automatique a échoué).
 # Builds FastSweep.exe (x64) and FastSweep-arm64.exe (native ARM64) and attaches them to the release when a
 # GitHub release is published. Each exe is built on a runner of its own architecture.
+# L'installateur FastSweep-Setup.exe (Inno Setup, les deux exe dedans) est ensuite construit, essayé et joint.
+# The FastSweep-Setup.exe installer (Inno Setup, both exes inside) is then built, tried and attached.
 # Run by hand (Actions tab), it builds the exe from the chosen branch; if a tag is given, it also attaches
 # it to that release (useful when the automatic workflow failed).
 
@@ -103,3 +105,61 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$env:RELEASE_TAG" "dist/${{ matrix.exe }}" --clobber
+
+  # Installateur : les deux exe ci-dessus dans FastSweep-Setup.exe, vraiment installé et désinstallé avant d'être joint.
+  # Installer: both exes above in FastSweep-Setup.exe, really installed and uninstalled before being attached.
+  installer:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write  # joindre l'installateur / attach the installer
+      actions: read  # récupérer les exe construits / fetch the built exes
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+
+      - name: Fetch the two executables
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory dist -Force | Out-Null
+          $artifacts = gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --jq ".artifacts[] | [.name, .id] | @tsv"
+          foreach ($name in "FastSweep-x64", "FastSweep-arm64") {
+            $line = $artifacts | Where-Object { $_ -like "$name`t*" } | Select-Object -First 1
+            if (-not $line) { Write-Error "Artefact $name absent / missing"; exit 1 }
+            $id = $line.Split("`t")[1]
+            # Fichier binaire : jamais par une redirection PowerShell, qui le réencoderait. / Binary file: never through a
+            # PowerShell redirection, which would re-encode it.
+            Invoke-WebRequest -Uri "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/$id/zip" `
+              -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = "application/vnd.github+json" } -OutFile "$name.zip"
+            Expand-Archive "$name.zip" -DestinationPath dist -Force
+          }
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Build FastSweep-Setup.exe
+        shell: pwsh
+        run: ./installer/build-installer.ps1 -DistDir dist
+
+      - name: Install and uninstall for real
+        shell: pwsh
+        run: ./installer/test-installer.ps1 -Setup dist/FastSweep-Setup.exe -Expected dist/FastSweep.exe
+
+      - name: Upload the installer artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: FastSweep-Setup
+          path: dist/FastSweep-Setup.exe
+          if-no-files-found: error
+
+      - name: Attach FastSweep-Setup.exe to the release
+        if: env.RELEASE_TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$env:RELEASE_TAG" "dist/FastSweep-Setup.exe" --clobber

@@ -575,6 +575,17 @@ WM_HOTKEY = 0x0312
 MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, MOD_NOREPEAT = 0x0001, 0x0002, 0x0004, 0x0008, 0x4000
 
 
+def create_mutex(name: str) -> int:
+    """Crée (ou ouvre) un mutex nommé et le garde jusqu'à la fin du processus ; 0 en cas d'échec.
+
+    Creates (or opens) a named mutex and keeps it until the process ends; 0 on failure.
+    """
+    kernel32 = system_dll("kernel32", use_last_error=True)
+    kernel32.CreateMutexW.argtypes = (ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR)
+    kernel32.CreateMutexW.restype = wintypes.HANDLE
+    return kernel32.CreateMutexW(None, False, name) or 0
+
+
 ASFW_ANY = 0xFFFFFFFF  # n'importe quel processus / any process
 
 

@@ -288,7 +288,7 @@ def _final_path(handle: int) -> str:
 
 
 @contextmanager
-def locked_file(path):
+def locked_file(path, max_size: int = MAX_BACKUP_FILE):
     """(contenu, vrai chemin) d'un fichier que personne ne peut modifier, renommer ni supprimer pendant le bloc ;
     un lien symbolique ou une jonction est refusé (OSError).
 
@@ -312,8 +312,8 @@ def locked_file(path):
         if os.fstat(source.fileno()).st_file_attributes & FILE_ATTRIBUTE_REPARSE_POINT:
             raise OSError(f"{path}: link refused")
         real_path = _final_path(handle)
-        data = source.read(MAX_BACKUP_FILE + 1)
-        if len(data) > MAX_BACKUP_FILE:
+        data = source.read(max_size + 1)
+        if len(data) > max_size:
             raise OSError(f"{path}: file too large")
         yield data, real_path
 

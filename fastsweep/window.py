@@ -1812,6 +1812,25 @@ class MainWindow(QMainWindow):
         if dialog.staged is not None:
             self.apply_update(dialog.staged)
 
+    def apply_update_with_installer(self, staged, info, scope: str) -> None:
+        """Copie installée : l'installateur téléchargé fait la mise à jour en silence, dans le même mode (tous les
+        utilisateurs ou utilisateur courant), attend que FastSweep se ferme, puis le relance.
+
+        Installed copy: the downloaded installer does the update silently, in the same mode (all users or current
+        user), waits for FastSweep to close, then relaunches it.
+        """
+        version = info.version if info else ""
+        try:
+            if info is None:
+                raise updater.UpdateError("update_err_changed")
+            self.relaunch(lambda: updater.run_installer(staged, info, scope))
+        except updater.UpdateError as exc:
+            self.record_history("FastSweep", "update", "failed", {"from": __version__, "to": version, "error": str(exc)})
+            MessageBox.critical(self, APP_NAME, self.t("update_install_error").format(
+                error=describe_error(STRINGS[self.lang], exc.key, exc.detail)))
+            return
+        self.record_history("FastSweep", "update", "success", {"from": __version__, "to": version, "via": "installer"})
+
     def apply_update(self, staged) -> None:
         """Remplace l'exécutable par la version téléchargée et vérifiée, puis relance FastSweep.
 
@@ -1826,6 +1845,10 @@ class MainWindow(QMainWindow):
         info = self.update_info
         version = info.version if info else ""
         self.status_label.setText(self.t("update_installing").format(version=version))
+        scope = updater.installation(exe)
+        if scope:
+            self.apply_update_with_installer(staged, info, scope)
+            return
         try:
             if info is None:  # rien contre quoi revérifier le fichier / nothing to check the file against
                 raise updater.UpdateError("update_err_changed")

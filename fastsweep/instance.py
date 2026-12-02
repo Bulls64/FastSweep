@@ -19,9 +19,33 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 from .system import is_windows
 
+# Mutex nommé tenu tant que FastSweep tourne : l'installateur (installer/FastSweep.iss) attend qu'il disparaisse.
+# Named mutex held while FastSweep runs: the installer (installer/FastSweep.iss) waits for it to go away.
+APP_MUTEX = "FastSweep-AppMutex"
+_mutex_handles: list[int] = []
+
 SHOW, MINI, ACK = b"show", b"mini", b"ok"  # l'accusé de réception évite de raccrocher avant la lecture / the ack avoids hanging up before the read
 MAX_MESSAGE = 16  # octets lus au plus : rien d'autre n'est attendu / bytes read at most: nothing else is expected
 TIMEOUT_MS = 1500
+
+
+def hold_app_mutex() -> bool:
+    """Annonce à l'installateur que FastSweep tourne (dans cette session et, si Windows l'accepte, dans les autres).
+
+    Tells the installer FastSweep is running (in this session and, when Windows allows it, in the others).
+    """
+    if not is_windows() or _mutex_handles:
+        return bool(_mutex_handles)
+    try:
+        from . import winproc
+
+        for name in (APP_MUTEX, "Global\\" + APP_MUTEX):
+            handle = winproc.create_mutex(name)
+            if handle:
+                _mutex_handles.append(handle)  # gardé jusqu'à la fin du processus / kept until the process ends
+    except (AttributeError, OSError):
+        pass
+    return bool(_mutex_handles)
 
 
 def server_name() -> str:

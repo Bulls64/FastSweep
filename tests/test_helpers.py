@@ -6,6 +6,7 @@ import threading
 import urllib.error
 from datetime import datetime, timedelta, timezone
 import json
+import contextlib
 import os
 import subprocess
 import sys
@@ -1955,6 +1956,30 @@ class HelperTests(unittest.TestCase):
         page.loaded(reports)
         return window, page
 
+    def test_an_installed_copy_is_updated_through_its_installer(self):
+        window = self.checkbox_window()
+        self.addCleanup(window.close)
+        window.update_info = updater.UpdateInfo("9.9.9", "v9.9.9", "", updater.DOWNLOAD_PREFIX + "v9.9.9/FastSweep-Setup.exe",
+                                                10, "", updater.RELEASES_URL, True, architecture=updater.INSTALLER)
+        exe = Path(r"C:\Program Files\FastSweep\FastSweep.exe")
+        with patch.object(updater, "current_executable", return_value=exe), \
+                patch.object(updater, "installation", return_value=updater.MACHINE), \
+                patch.object(updater, "install") as replace, \
+                patch.object(window, "relaunch") as relaunch, patch.object(window, "record_history") as record:
+            window.apply_update(Path("setup.exe"))
+            replace.assert_not_called()  # l'exe n'est jamais remplacé sur place / the exe is never replaced in place
+            relaunch.assert_called_once()
+            with patch.object(updater, "run_installer", return_value=True) as run:
+                relaunch.call_args.args[0]()
+            run.assert_called_once_with(Path("setup.exe"), window.update_info, updater.MACHINE)
+            self.assertEqual(record.call_args.args[2], "success")
+            relaunch.side_effect = updater.UpdateError("update_err_changed")
+            with patch.object(main_window.MessageBox, "critical") as critical:
+                window.apply_update(Path("setup.exe"))
+            critical.assert_called_once()
+            self.assertEqual(record.call_args.args[2], "failed")
+        self.assertFalse(instance.hold_app_mutex()) if not sys.platform.startswith("win") else None
+
     def test_temp_page_checks_the_safe_locations_by_default(self):
         window, page = self.temp_window(admin=False)
         self.assertEqual(page.table.rowCount(), 6)
@@ -2441,6 +2466,90 @@ class HelperTests(unittest.TestCase):
                     sha256=hashlib.sha256(self.EXE).hexdigest(), page=updater.RELEASES_URL, newer=True)
         base.update(changes)
         return updater.UpdateInfo(**base)
+
+    # --- Installateur Inno Setup / Inno Setup installer ----------------------------------------------
+
+    class FakeWinreg:
+        """HKLM et HKCU avec, au besoin, l'entrée de désinstallation de FastSweep. / HKLM and HKCU with, if needed, FastSweep's uninstall entry."""
+
+        HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER, KEY_READ, KEY_WOW64_64KEY = "HKLM", "HKCU", 1, 256
+
+        def __init__(self, entries):
+            self.entries = entries  # {hive: InstallLocation}
+
+        def OpenKey(self, hive, path, reserved=0, access=0):
+            if path != updater.UNINSTALL_KEY or hive not in self.entries:
+                raise FileNotFoundError(path)
+            return contextlib.nullcontext(self.entries[hive])
+
+        @staticmethod
+        def QueryValueEx(key, name):
+            return key, 1
+
+    def test_an_installed_copy_is_recognized_by_its_uninstall_entry(self):
+        exe = Path(r"C:\Program Files\FastSweep\FastSweep.exe") if os.name == "nt" else Path("/opt/FastSweep/FastSweep.exe")
+        folder = str(exe.parent) + os.sep  # Inno Setup termine InstallLocation par « \\ » / ends InstallLocation with "\\"
+        for entries, scope in (({"HKLM": folder}, updater.MACHINE), ({"HKCU": folder}, updater.USER),
+                               ({"HKCU": str(exe.parent) + "-other"}, ""), ({}, "")):
+            with patch.dict(sys.modules, {"winreg": self.FakeWinreg(entries)}):
+                self.assertEqual(updater.installation(exe), scope, entries)
+        with patch.dict(sys.modules, {"winreg": self.FakeWinreg({"HKLM": folder})}), \
+                patch.object(updater, "current_executable", return_value=exe), \
+                patch.object(updater.os, "access", return_value=False):
+            self.assertEqual(updater.self_update_problem(), "")  # l'installateur demande les droits / the installer asks for rights
+            with tempfile.TemporaryDirectory() as temporary, \
+                    patch.dict(os.environ, {"LOCALAPPDATA": temporary}):
+                staged = updater.staged_path(exe)  # Program Files peut être protégé / may be protected
+                self.assertEqual(staged, Path(temporary) / "FastSweep" / "Updates" / updater.INSTALLER_ASSET)
+        self.assertEqual(updater.installation(None), "") if updater.current_executable() is None else None
+
+    def test_an_installed_copy_updates_from_the_installer_asset(self):
+        setup_url = updater.DOWNLOAD_PREFIX + "v1.0.2/FastSweep-Setup.exe"
+        assets = self.release_json()["assets"] + [{"name": "FastSweep-Setup.exe", "state": "uploaded", "size": 7000,
+                                                     "browser_download_url": setup_url, "digest": "sha256:" + "ab" * 32}]
+        with self.with_release(self.release_json(assets=assets)):
+            info = updater.check_latest("1.0.1", installed=True)
+        self.assertEqual((info.url, info.size, info.architecture), (setup_url, 7000, updater.INSTALLER))
+        with self.with_release(self.release_json(assets=assets)):
+            self.assertEqual(updater.check_latest("1.0.1", installed=False).url, self.ASSET_URL)  # portable : l'exe / the exe
+
+    def test_the_installer_runs_silently_in_the_same_mode_and_relaunches_fastsweep(self):
+        self.assertIn("/ALLUSERS", updater.installer_arguments(updater.MACHINE))
+        self.assertIn("/CURRENTUSER", updater.installer_arguments(updater.USER))
+        self.assertTrue({"/VERYSILENT", "/SUPPRESSMSGBOXES", "/LAUNCH=1"} <= set(updater.installer_arguments(updater.USER)))
+        setup = b"MZ" + b"\x01" * 3000  # installateur x86 : aucune architecture imposée / x86 installer: no architecture required
+        info = self.info(size=len(setup), sha256=hashlib.sha256(setup).hexdigest(), architecture=updater.INSTALLER)
+        with tempfile.TemporaryDirectory() as temporary:
+            staged = Path(temporary) / updater.INSTALLER_ASSET
+            staged.write_bytes(setup)
+            with patch.object(updater.subprocess, "Popen") as popen:
+                self.assertTrue(updater.run_installer(staged, info, updater.MACHINE))
+            command = popen.call_args.args[0]
+            self.assertEqual(Path(command[0]).name, updater.INSTALLER_ASSET)
+            self.assertIn("/ALLUSERS", command)
+            self.assertEqual(popen.call_args.kwargs["env"]["PYINSTALLER_RESET_ENVIRONMENT"], "1")
+            staged.write_bytes(b"MZ" + b"\x02" * 3000)  # remplacé entre-temps / replaced meanwhile
+            with patch.object(updater.subprocess, "Popen") as popen:
+                with self.assertRaises(updater.UpdateError) as caught:
+                    updater.run_installer(staged, info, updater.USER)
+            popen.assert_not_called()
+            self.assertEqual(caught.exception.key, "update_err_changed")
+            self.assertFalse(staged.exists())  # supprimé : jamais lancé / deleted: never started
+
+    def test_the_installer_script_matches_fastsweep(self):
+        script = (Path(__file__).resolve().parents[1] / "installer" / "FastSweep.iss").read_text(encoding="utf-8")
+        from fastsweep import instance as instance_module
+        self.assertIn(f'#define AppId "{updater.APP_ID.strip("{}")}"', script)
+        self.assertIn(f'#define AppMutex "{instance_module.APP_MUTEX}"', script)
+        self.assertIn("PrivilegesRequiredOverridesAllowed=dialog", script)  # le choix pendant l'installation / the choice during install
+        self.assertIn("PrivilegesRequired=lowest", script)
+        self.assertIn(r"DefaultDirName={autopf}\FastSweep", script)
+        self.assertIn(f"OutputBaseFilename={Path(updater.INSTALLER_ASSET).stem}", script)
+        for name in updater.ASSET_NAMES.values():
+            self.assertIn(f"\\{name}\"", script)
+        self.assertIn("{param:LAUNCH|0}", script)
+        for line in (l for l in script.splitlines() if l.startswith('Filename: "{app}\\FastSweep.exe"')):
+            self.assertIn("runasoriginaluser", line)  # jamais relancé avec les droits de l'installateur / never with the installer's rights
 
     def test_versions_are_compared_numerically(self):
         self.assertEqual(updater.parse_version("v1.0.10"), (1, 0, 10))

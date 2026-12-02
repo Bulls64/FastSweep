@@ -30,7 +30,7 @@ def main() -> int:
     from PySide6.QtGui import QFont, QIcon
     from PySide6.QtWidgets import QApplication
 
-    from fastsweep.instance import SingleInstance
+    from fastsweep.instance import SingleInstance, hold_app_mutex
     from fastsweep.mini import MINI_ARGUMENT
     from fastsweep.window import MainWindow
 
@@ -53,6 +53,7 @@ def main() -> int:
     if instance.notify_running(mini_requested):
         return 0
     instance.listen()
+    hold_app_mutex()  # l'installateur attend la fermeture de FastSweep / the installer waits for FastSweep to close
     icon = resource_path("assets/fastsweep.ico")
     if icon.is_file():
         app.setWindowIcon(QIcon(str(icon)))

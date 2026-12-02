@@ -56,3 +56,31 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         # faulthandler : un plantage natif (Qt) affiche sa pile d'appels. / a native (Qt) crash prints its stack.
         run: python -X faulthandler -m unittest discover -s tests -v
+
+  # Installateur Inno Setup : compilé avec deux exe de remplacement, puis vraiment installé et désinstallé, pour
+  # l'utilisateur courant et pour tous les utilisateurs (installer/test-installer.ps1).
+  # Inno Setup installer: built with two stand-in exes, then really installed and uninstalled, for the current user
+  # and for all users (installer/test-installer.ps1).
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist -Force | Out-Null
+          # Deux exe différents : le test vérifie que celui de l'architecture du PC est posé.
+          # Two different exes: the test checks the one of the PC's architecture is installed.
+          Copy-Item "$env:SystemRoot\System32\notepad.exe" dist/FastSweep.exe
+          Copy-Item "$env:SystemRoot\System32\calc.exe" dist/FastSweep-arm64.exe
+          & ./installer/build-installer.ps1 -DistDir dist
+
+      - name: Install and uninstall for real
+        shell: pwsh
+        run: ./installer/test-installer.ps1 -Setup dist/FastSweep-Setup.exe -Expected dist/FastSweep.exe

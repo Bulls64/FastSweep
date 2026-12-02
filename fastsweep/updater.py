@@ -33,6 +33,13 @@ ASSET_NAME = "FastSweep.exe"  # x64
 # One executable per architecture; an ARM64 PC takes the ARM64 exe, or failing that the x64 exe it runs emulated.
 ASSET_NAMES = {"x64": ASSET_NAME, "arm64": "FastSweep-arm64.exe"}
 ASSET_PREFERENCES = {"arm64": ("arm64", "x64"), "x64": ("x64",)}
+# Copie installée avec l'installateur (installer/FastSweep.iss) : la mise à jour passe par lui.
+# Copy installed with the installer (installer/FastSweep.iss): the update goes through it.
+INSTALLER = "installer"
+INSTALLER_ASSET = "FastSweep-Setup.exe"
+APP_ID = "{8457437A-FEBE-4845-98AE-707F1833ACAA}"  # AppId de l'installateur / the installer's AppId
+UNINSTALL_KEY = rf"Software\Microsoft\Windows\CurrentVersion\Uninstall\{APP_ID}_is1"
+MACHINE, USER = "machine", "user"  # installé pour tous les utilisateurs / pour l'utilisateur courant
 # Code machine attendu dans l'en-tête PE de chaque exécutable. / Machine code expected in each executable's PE header.
 PE_MACHINES = {"x64": 0x8664, "arm64": 0xAA64}
 # Seul un fichier publié par ce dépôt est téléchargé ; GitHub redirige ensuite vers son stockage (githubusercontent.com).
@@ -45,6 +52,7 @@ CHUNK = 256 * 1024
 # Caps: a server that would send endlessly fills neither memory nor disk (the exe is about 60 MB).
 MAX_DOWNLOAD = 200 * 1024 * 1024
 MAX_JSON = 2 * 1024 * 1024
+MAX_INSTALLER = MAX_DOWNLOAD  # l'installateur contient les exe x64 et ARM64 / the installer holds the x64 and ARM64 exes
 LEFTOVER_SUFFIXES = (".old", ".new", ".new.sig", ".part")  # fichiers que la mise à jour crée à côté de l'exécutable / files the update creates next to the executable
 
 
@@ -72,7 +80,7 @@ class UpdateInfo:
     newer: bool  # plus récente que la version installée / newer than the installed version
     published: str = ""  # date de publication ISO 8601 donnée par GitHub / ISO 8601 publication date from GitHub
     signature_url: str = ""  # lien de FastSweep.exe.sig, "" s'il n'est pas joint / link of FastSweep.exe.sig, "" if not attached
-    architecture: str = "x64"  # architecture de l'exe choisi / architecture of the chosen exe
+    architecture: str = "x64"  # architecture de l'exe choisi, ou INSTALLER / architecture of the chosen exe, or INSTALLER
 
     @property
     def installable(self) -> bool:
@@ -183,11 +191,15 @@ def clean_notes(text: str, lang: str, tag: str = "") -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(line.rstrip() for line in lines)).strip()
 
 
-def check_latest(current: str = __version__) -> UpdateInfo:
+def check_latest(current: str = __version__, installed: bool | None = None) -> UpdateInfo:
     """Interroge GitHub sur la dernière release publiée ; ``newer`` dit si elle dépasse la version installée.
 
     Asks GitHub for the latest published release; ``newer`` tells whether it is above the installed version.
+    Une copie installée prend l'installateur (FastSweep-Setup.exe), une copie portable l'exe de son architecture.
+    An installed copy takes the installer (FastSweep-Setup.exe), a portable copy the exe of its architecture.
     """
+    if installed is None:
+        installed = bool(installation())
     data = _fetch_json(API_LATEST)
     if not isinstance(data, dict):
         raise UpdateError("update_err_data")
@@ -204,7 +216,9 @@ def check_latest(current: str = __version__) -> UpdateInfo:
         if ASSET_NAMES[candidate].casefold() in assets:
             architecture = candidate
             break
-    name = ASSET_NAMES[architecture]
+    if installed:
+        architecture = INSTALLER
+    name = INSTALLER_ASSET if installed else ASSET_NAMES[architecture]
     exe, signature = assets.get(name.casefold(), {}), assets.get((name + signing.SIGNATURE_SUFFIX).casefold(), {})
     url, signature_url = _download_link(exe), _download_link(signature)
     try:
@@ -412,19 +426,104 @@ def current_executable() -> Path | None:
     return Path(sys.executable) if is_windows() and getattr(sys, "frozen", False) else None
 
 
-def self_update_problem() -> str:
-    """"" si FastSweep peut se remplacer lui-même, sinon la clé de texte qui explique pourquoi pas.
+def installation(exe: Path | None = None) -> str:
+    """MACHINE ou USER si FastSweep tourne depuis le dossier où l'installateur l'a mis, "" pour une copie portable.
 
-    "" if FastSweep can replace itself, otherwise the text key that explains why not.
+    MACHINE or USER when FastSweep runs from the folder the installer put it in, "" for a portable copy.
+    L'installateur note ce dossier (InstallLocation) dans son entrée de désinstallation, dans HKLM (tous les
+    utilisateurs) ou HKCU (utilisateur courant).
+    The installer records that folder (InstallLocation) in its uninstall entry, in HKLM (all users) or HKCU
+    (current user).
+    """
+    exe = exe or current_executable()
+    if exe is None:
+        return ""
+    try:
+        import winreg
+    except ImportError:
+        return ""
+    folder = os.path.normcase(os.path.abspath(str(exe.parent)))
+    for hive, scope in ((winreg.HKEY_LOCAL_MACHINE, MACHINE), (winreg.HKEY_CURRENT_USER, USER)):
+        try:
+            with winreg.OpenKey(hive, UNINSTALL_KEY, 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
+                location = str(winreg.QueryValueEx(key, "InstallLocation")[0] or "")
+        except (OSError, AttributeError):
+            continue
+        if location and os.path.normcase(os.path.abspath(location.rstrip("\\/"))) == folder:
+            return scope
+    return ""
+
+
+def self_update_problem() -> str:
+    """"" si FastSweep peut se mettre à jour, sinon la clé de texte qui explique pourquoi pas.
+
+    "" if FastSweep can update itself, otherwise the text key that explains why not.
+    Une copie installée passe par l'installateur, qui demande lui-même les droits s'il en faut.
+    An installed copy goes through the installer, which asks for rights itself when needed.
     """
     exe = current_executable()
     if exe is None:
         return "update_from_source"
+    if installation(exe):
+        return ""
     return "" if os.access(exe.parent, os.W_OK) else "update_not_writable"
 
 
+def installer_staging() -> Path:
+    """Où télécharger l'installateur : le dossier de FastSweep dans le profil (celui de l'exe peut être protégé).
+
+    Where to download the installer: FastSweep's folder in the profile (the exe's folder may be protected).
+    """
+    from .system import app_data_dir
+
+    folder = app_data_dir() / "Updates"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / INSTALLER_ASSET
+
+
 def staged_path(exe: Path) -> Path:
-    return exe.with_name(exe.name + ".new")
+    return installer_staging() if installation(exe) else exe.with_name(exe.name + ".new")
+
+
+def installer_arguments(scope: str) -> list[str]:
+    """Installation silencieuse dans le même mode, puis relance de FastSweep. / Silent install in the same mode, then relaunch."""
+    return ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-",
+            "/ALLUSERS" if scope == MACHINE else "/CURRENTUSER", "/LAUNCH=1"]
+
+
+def run_installer(staged: Path, info: UpdateInfo, scope: str) -> bool:
+    """Lance l'installateur téléchargé ; FastSweep doit ensuite se fermer (l'installateur l'attend puis le relance).
+
+    Starts the downloaded installer; FastSweep must then close (the installer waits for it, then relaunches it).
+    Le fichier est verrouillé avant d'être revérifié, et le reste jusqu'au lancement : ce qui démarre est exactement
+    ce qui a été vérifié, même si un programme tente de le remplacer entre-temps.
+    The file is locked before being checked again and stays so until it is started: what starts is exactly what
+    was checked, even if a program tries to replace it meanwhile.
+    """
+    from .cleanup import locked_file
+
+    try:
+        with locked_file(staged, MAX_INSTALLER) as (data, real_path):
+            _check(staged, info, len(data), hashlib.sha256(data).hexdigest())
+            if signing.enabled():
+                _check_signature(info, hashlib.sha256(data).hexdigest(),
+                                 signature_path(staged).read_bytes()[:signing.MAX_SIGNATURE_FILE + 1])
+            # Hérité par FastSweep, que l'installateur relance : voir restart(). / Inherited by FastSweep, which the
+            # installer relaunches: see restart().
+            env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
+            flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            subprocess.Popen([real_path, *installer_arguments(scope)], env=env, close_fds=True,  # noqa: S603
+                             creationflags=flags)
+    except UpdateError as exc:
+        for path in (staged, signature_path(staged)):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise UpdateError("update_err_changed") from exc
+    except OSError as exc:
+        raise UpdateError("update_err_write", str(exc)) from exc
+    return True
 
 
 def install(staged: Path, exe: Path, info: UpdateInfo) -> None:
@@ -479,6 +578,15 @@ def cleanup_leftovers(exe: Path | None = None) -> None:
     exe = exe or current_executable()
     if exe is None:
         return
+    try:
+        from .system import app_data_dir
+
+        updates = app_data_dir() / "Updates"
+        for path in (updates / INSTALLER_ASSET, updates / (INSTALLER_ASSET + ".part"),
+                     updates / (INSTALLER_ASSET + signing.SIGNATURE_SUFFIX)):
+            path.unlink(missing_ok=True)  # installateur déjà utilisé / installer already used
+    except OSError:
+        pass
     for suffix in LEFTOVER_SUFFIXES:
         try:
             exe.with_name(exe.name + suffix).unlink(missing_ok=True)
