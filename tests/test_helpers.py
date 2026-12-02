@@ -18,10 +18,10 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtWidgets import QApplication, QLabel, QToolButton
 from PySide6.QtTest import QTest
 from fastsweep import backdrop, cleanup, dialogs, glyphs, history, i18n, icons, inventory, models, system, theme, uninstall, widgets, workers
-from fastsweep import about, background_page, open_apps_page, palette, processes, restore_page, restore_points, signing, table_page, update_ui, updater
+from fastsweep import about, background_page, open_apps_page, palette, processes, restore_page, restore_points, signing, table_page, tray, update_ui, updater
 from fastsweep import window as main_window
 from fake_windows import FakeSystem
 
@@ -1615,6 +1615,88 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(pal.empty_label.text(), window.t("pal_empty"))
         QTest.keyClick(pal.input, Qt.Key.Key_Escape)
         self.assertFalse(pal.isVisible())
+
+    # --- Mode mini (prototype) / Mini mode (prototype) ----------------------------------------------
+
+    def tray_window(self, count: int = 7):
+        self.without_real_processes()
+        patcher = patch.object(tray, "is_windows", return_value=False)  # pas de lecture réelle / no real read
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        window = self.checkbox_window()
+        self.addCleanup(window.close)
+        window.tray.show_flyout()
+        flyout = window.tray.flyout
+        self.addCleanup(flyout.hide)
+        targets = [processes.Target(pid=100 + n, created=n, exe_path=rf"C:\Apps\app{n}.exe", titles=[f"App {n}"],
+                                    description=f"App {n}", memory=(n + 1) * 1024 * 1024) for n in range(count)]
+        flyout.targets_loaded((targets, 0))
+        return window, flyout, targets
+
+    def test_tray_menu_lists_the_five_heaviest_open_apps(self):
+        window, flyout, targets = self.tray_window()
+        self.assertTrue(flyout.isVisible())
+        self.assertEqual(len(flyout.rows), tray.LISTED)
+        first = flyout.rows[0].findChildren(QLabel)[1]
+        self.assertEqual(first.text(), "App 6")  # la plus gourmande en haut / heaviest on top
+        self.assertEqual(flyout.more_label.text(), window.t("tray_more_many").format(count=2))
+        self.assertEqual(flyout.close_all_btn.text(), window.t("tray_close_all").format(count=7))
+        self.assertIn("7 ·", flyout.summary_label.text())
+        flyout.targets_loaded((targets[:1], 0))
+        self.assertTrue(flyout.more_label.isHidden())
+        flyout.targets_loaded(([], 0))
+        self.assertEqual(flyout.summary_label.text(), window.t("tray_none"))
+        self.assertFalse(flyout.close_all_btn.isEnabled())
+
+    def test_tray_menu_closes_through_the_open_applications_page(self):
+        window, flyout, targets = self.tray_window()
+        with patch.object(window.open_page, "close_targets") as close:
+            flyout.rows[0].findChild(QToolButton, "trayRowClose").click()
+            close.assert_called_once_with([targets[6]], False)
+            flyout.close_all_btn.click()
+            self.assertEqual(close.call_args.args[0], sorted(targets, key=lambda t: t.memory, reverse=True))
+            self.assertTrue(close.call_args.args[1])  # « tout fermer » : confirmation dédiée / "close all": its own confirmation
+
+    def test_tray_menu_shortcuts_and_search(self):
+        window, flyout, _ = self.tray_window()
+        with patch.object(window.open_page, "restart_explorer") as explorer:
+            flyout.tiles["explorer"].click()
+        explorer.assert_called_once()
+        self.assertFalse(flyout.isVisible())
+        with patch.object(window.restore_page, "create_point") as create:
+            window.tray.show_flyout()
+            flyout.tiles["restore"].click()
+        create.assert_called_once()
+        self.assertEqual(window.active_page, "restore")
+        with patch.object(window, "show_history") as history_dialog:
+            flyout.hidden_at = 0
+            window.tray.show_flyout()
+            flyout.tiles["history"].click()
+        history_dialog.assert_called_once()
+        flyout.hidden_at = 0
+        window.tray.show_flyout()
+        QTest.keyClicks(flyout.search, "b")
+        self.assertFalse(flyout.isVisible())
+        self.assertTrue(window.palette.isVisible())
+        self.assertEqual(window.palette.input.text(), "b")  # la palette prend le relais dès la 1re lettre / takes over at once
+        window.palette.hide()
+
+    def test_closing_the_window_in_mini_mode_keeps_fastsweep_running(self):
+        window, flyout, _ = self.tray_window()
+        with patch.object(tray, "tray_available", return_value=True):
+            window.tray.set_enabled(True)
+        self.addCleanup(window.tray.set_enabled, False)
+        window.show()
+        self.assertFalse(QApplication.quitOnLastWindowClosed())
+        with patch.object(window.tray, "window_hidden") as hint:
+            self.assertFalse(window.close())  # rangée, pas fermée / put away, not closed
+        hint.assert_called_once()
+        self.assertFalse(window.isVisible())
+        with patch.object(main_window.QApplication, "quit") as quit_app:
+            window.quit_app()
+        quit_app.assert_called_once()
+        window.tray.set_enabled(False)
+        self.assertTrue(QApplication.quitOnLastWindowClosed())
 
     def test_palette_enter_uninstalls_through_the_main_window(self):
         window, pal, _ = self.palette_window()

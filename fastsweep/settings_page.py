@@ -31,6 +31,7 @@ from .open_apps_page import (
     close_setting,
 )
 from .palette import SETTING_PALETTE_HOTKEY
+from .tray import SETTING_TRAY
 from .theme import DEFAULT_OPACITY
 from .update_ui import SETTING_AUTO_CHECK, SETTING_AUTO_INSTALL, SETTING_WHATS_NEW, store_update_options
 
@@ -114,6 +115,9 @@ class SettingsPage(QWidget):
         self.compact_check = QCheckBox()
         self.compact_check.toggled.connect(lambda checked: self.host.set_compact(checked))
         self.compact_row = self.row(appearance, self.compact_check)
+        self.tray_check = QCheckBox()
+        self.tray_check.toggled.connect(lambda checked: self.host.set_tray_mode(checked))
+        self.tray_row = self.row(appearance, self.tray_check)
 
         # Palette de recherche (Ctrl+K, Win+Maj+U). / Search palette (Ctrl+K, Win+Shift+U).
         self.palette_label = self.section(layout)
@@ -239,6 +243,7 @@ class SettingsPage(QWidget):
                               (self.close_confirm, close_setting(settings, SETTING_CLOSE_CONFIRM)),
                               (self.close_before_uninstall, close_setting(settings, SETTING_CLOSE_BEFORE_UNINSTALL)),
                               (self.compact_check, self.host.compact),
+                              (self.tray_check, settings.value(SETTING_TRAY, True, type=bool)),
                               (self.palette_hotkey_check, settings.value(SETTING_PALETTE_HOTKEY, True, type=bool))):
             blocked = widget.blockSignals(True)
             if isinstance(widget, QComboBox):
@@ -286,6 +291,7 @@ class SettingsPage(QWidget):
         self.open_apps_label.setText(self.t("settings_open_apps"))
         self.palette_label.setText(self.t("settings_palette"))
         self.compact_check.setAccessibleName(self.t("settings_compact"))
+        self.tray_check.setAccessibleName(self.t("settings_tray"))
         self.palette_hotkey_check.setAccessibleName(self.t("settings_palette_hotkey"))
         for (title, description), title_key, description_key in (
                 (self.theme_row, "settings_theme", "settings_theme_desc"),
@@ -294,6 +300,7 @@ class SettingsPage(QWidget):
                 (self.close_mode_row, "settings_close_mode", "settings_close_mode_desc"),
                 (self.close_timeout_row, "settings_close_timeout", "settings_close_timeout_desc"),
                 (self.compact_row, "settings_compact", "settings_compact_desc"),
+                (self.tray_row, "settings_tray", "settings_tray_desc"),
                 (self.palette_hotkey_row, "settings_palette_hotkey", "settings_palette_hotkey_desc")):
             title.setText(self.t(title_key))
             description.setText(self.t(description_key))

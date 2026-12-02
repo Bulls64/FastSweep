@@ -67,6 +67,7 @@ from .restore_page import RestorePointsPage
 from .system import is_admin, is_windows, relaunch_as_admin
 from .settings_page import SETTING_OPACITY, SettingsPage
 from .theme import DEFAULT_OPACITY, background_opacity, colors, set_background_opacity, theme_stylesheet
+from .tray import SETTING_TRAY, TrayMode
 from .update_ui import (
     SETTING_AUTO_CHECK,
     SETTING_AUTO_INSTALL,
@@ -198,9 +199,13 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(COMPACT_MINIMUM if self.compact else NORMAL_MINIMUM)
         self.resize(COMPACT_SIZE if self.compact else NORMAL_SIZE)
         self.palette_hotkey = PaletteHotkey(self)  # Win+Maj+U, enregistré au premier affichage / registered on first show
+        self._quitting = False  # « Quitter » du mode mini : fermer pour de bon / mini mode's "Quit": close for good
         self.build_ui()
         if self.compact:
             self.apply_compact()
+        # Mode mini (prototype) : icône dans la zone de notification. / Mini mode (prototype): notification-area icon.
+        self.tray = TrayMode(self)
+        self.tray.set_enabled(self.settings.value(SETTING_TRAY, True, type=bool))
         self.apply_theme()
         self.load_apps()
 
@@ -491,6 +496,8 @@ class MainWindow(QMainWindow):
         self.settings_page.update_copy()
         if self.palette is not None:
             self.palette.update_copy()
+        if hasattr(self, "tray"):
+            self.tray.update_copy()
 
     def label_button(self, button: QPushButton, text: str) -> None:
         """Libellé d'un bouton ; en mode compact, icône seule avec le texte en infobulle.
@@ -525,6 +532,8 @@ class MainWindow(QMainWindow):
         self.palette_btn.setIcon(glyph_icon("palette", c["text"]))
         if self.palette is not None:
             self.palette.set_theme(self.dark)
+        if hasattr(self, "tray"):
+            self.tray.set_theme(self.dark)
         self.brand_mark.setPixmap(bolt_pixmap(c["onAccent"], 30))
         self.uninstall_btn.setIcon(glyph_icon("trash", c["onAccent"]))
         self.search.set_theme(self.dark)
@@ -672,14 +681,19 @@ class MainWindow(QMainWindow):
 
     # --- Palette de recherche / Search palette ---------------------------------------------------------
 
-    def show_palette(self) -> None:
-        """Ouvre la palette de recherche (Ctrl+K, bouton de la barre du haut ou Win+Maj+U depuis n'importe où).
+    def show_palette(self, text: str = "") -> None:
+        """Ouvre la palette de recherche (Ctrl+K, bouton de la barre du haut, Win+Maj+U depuis n'importe où ou la
+        recherche du mode mini, qui lui passe le texte déjà tapé).
 
-        Opens the search palette (Ctrl+K, top bar button or Win+Shift+U from anywhere).
+        Opens the search palette (Ctrl+K, top bar button, Win+Shift+U from anywhere or the mini mode's search, which
+        hands it the text already typed).
         """
         if self.palette is None:
             self.palette = CommandPalette(self)
         self.palette.popup()
+        if text:
+            self.palette.input.setText(text)
+            self.palette.input.end(False)
 
     def bring_to_front(self) -> None:
         """Ramène la fenêtre au premier plan, même réduite. / Brings the window to the front, even minimized."""
@@ -922,7 +936,29 @@ class MainWindow(QMainWindow):
         self.uninstall_btn.setEnabled(not self._busy and bool(self.checked_apps() or self.selected_apps()))
         self.scan_btn.setEnabled(not self._busy and self.selected is not None and self.selected.source == "classic")
 
+    def set_tray_mode(self, enabled: bool) -> None:
+        self.settings.setValue(SETTING_TRAY, enabled)
+        self.tray.set_enabled(enabled)
+
+    def quit_app(self) -> None:
+        """« Quitter » du menu de l'icône : ferme vraiment FastSweep. / The icon menu's "Quit": really closes FastSweep."""
+        self._quitting = True
+        if self.close():
+            QApplication.quit()
+        else:  # une opération est en cours : la fenêtre l'a dit / a task is running: the window said so
+            self._quitting = False
+            self.bring_to_front()
+
     def closeEvent(self, event) -> None:
+        if self.tray.active and not self._quitting:
+            # Mode mini : la fenêtre se range dans la zone de notification, FastSweep continue.
+            # Mini mode: the window goes to the notification area, FastSweep keeps running.
+            event.ignore()
+            self.hide()
+            if self.palette is not None:
+                self.palette.hide()
+            self.tray.window_hidden()
+            return
         if any(worker.isRunning() for worker in self._workers):
             MessageBox.information(self, APP_NAME, self.t("wait_to_close"))
             event.ignore()
@@ -936,6 +972,7 @@ class MainWindow(QMainWindow):
         self.palette_hotkey.unregister()
         if self.palette is not None:
             self.palette.close()
+        self.tray.close()
         event.accept()
 
     def drop_update_task(self) -> None:
