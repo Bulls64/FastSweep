@@ -19,7 +19,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 from .system import is_windows
 
-SHOW, MINI = b"show", b"mini"
+SHOW, MINI, ACK = b"show", b"mini", b"ok"  # l'accusé de réception évite de raccrocher avant la lecture / the ack avoids hanging up before the read
 MAX_MESSAGE = 16  # octets lus au plus : rien d'autre n'est attendu / bytes read at most: nothing else is expected
 TIMEOUT_MS = 1500
 
@@ -82,6 +82,7 @@ class SingleInstance(QObject):
                 pass
         socket.write(MINI if mini else SHOW)
         socket.waitForBytesWritten(TIMEOUT_MS)
+        socket.waitForReadyRead(TIMEOUT_MS)  # « ok » : message lu, on peut raccrocher / "ok": message read, we may hang up
         socket.disconnectFromServer()
         if socket.state() != QLocalSocket.LocalSocketState.UnconnectedState:
             socket.waitForDisconnected(TIMEOUT_MS)  # laisse partir le message / lets the message go
@@ -144,8 +145,10 @@ class SingleInstance(QObject):
         self._buffers[socket] = data[:MAX_MESSAGE]
         if data in (SHOW, MINI):
             self._buffers.pop(socket, None)
+            socket.write(ACK)
+            socket.flush()
+            socket.disconnectFromServer()  # après l'envoi de l'accusé / after the ack is sent
             self.activated.emit(data == MINI)
-            socket.disconnectFromServer()
 
     def _finish(self, socket: QLocalSocket) -> None:
         if socket in self._buffers:  # message incomplet : ignoré / incomplete message: ignored

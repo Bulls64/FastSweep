@@ -1804,17 +1804,22 @@ class HelperTests(unittest.TestCase):
             time.sleep(0.01)
 
     def second_launch(self, name: str, mini: bool = False) -> bool:
-        """Le second lancement dans un autre fil, comme un autre processus : la première instance lit pendant ce temps.
+        """Le second lancement dans un vrai autre processus Python, comme un double-clic sur FastSweep ; la première
+        instance lit pendant ce temps (un fil du même processus garderait le GIL en attendant la réponse).
 
-        The second launch in another thread, like another process: the first instance reads meanwhile.
+        The second launch in a real other Python process, like a double-click on FastSweep; the first instance reads
+        meanwhile (a thread of the same process would keep the GIL while waiting for the answer).
         """
-        import threading
-        result = []
-        thread = threading.Thread(target=lambda: result.append(instance.SingleInstance(name).notify_running(mini)))
-        thread.start()
-        self.wait_for(lambda: not thread.is_alive(), 10)
-        thread.join(10)
-        return result[0]
+        root = Path(__file__).resolve().parents[1]
+        code = ("import sys; sys.path[:0] = sys.argv[1:]; from fastsweep.instance import SingleInstance; "
+                f"print(SingleInstance({name!r}).notify_running({mini!r}))")
+        paths = [str(root)] + [path for path in sys.path if path.endswith("stubs")]  # faux winreg hors Windows / fake winreg off Windows
+        child = subprocess.Popen([sys.executable, "-c", code, *paths], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 text=True, env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))
+        self.wait_for(lambda: child.poll() is not None, 30)
+        output, errors = child.communicate(timeout=30)
+        self.assertEqual(child.returncode, 0, errors)
+        return output.strip().splitlines()[-1] == "True"
 
     def test_a_second_launch_wakes_the_first_instance(self):
         first, received = self.channel()
