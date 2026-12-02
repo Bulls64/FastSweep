@@ -1792,9 +1792,16 @@ class HelperTests(unittest.TestCase):
     def channel(self):
         import uuid
         first = instance.SingleInstance(f"FastSweepTest-{uuid.uuid4().hex}")
-        self.addCleanup(first.release)
         received = []
         first.activated.connect(received.append)
+
+        def dispose():
+            # Tout est détruit dans ce test, pas pendant le suivant. / Everything is destroyed in this test, not the next.
+            first.release()
+            first.deleteLater()
+            self.wait_for(lambda: False, 0.1)
+
+        self.addCleanup(dispose)
         return first, received
 
     def wait_for(self, condition, seconds: float = 3) -> None:
@@ -1849,6 +1856,7 @@ class HelperTests(unittest.TestCase):
             self.wait_for(lambda: False, 0.2)
         self.assertEqual(received, [])
         pending = QLocalSocket()  # message à moitié envoyé pendant une relance / half-sent message during a relaunch
+        self.addCleanup(pending.abort)
         pending.connectToServer(first.name)
         self.assertTrue(pending.waitForConnected(1000))
         pending.write(b"sh")
