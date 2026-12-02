@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import ntpath
 import sys
-import time
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer
@@ -26,6 +25,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QLineEdit,
     QMenu,
     QPushButton,
@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import processes
+from .backdrop import set_dark_title_bar
 from .glyphs import bolt_pixmap, glyph_icon
 from .i18n import APP_NAME
 from .icons import application_icon, cached_application_icon
@@ -56,7 +57,7 @@ WIDTH = 360
 LISTED = 5  # lignes du panneau / panel rows
 MARGIN = 12  # écart avec la barre des tâches et le bord de l'écran / gap with the taskbar and the screen edge
 REFRESH_MS = 5000  # relecture des applications pendant que le panneau est visible / re-read while the panel is shown
-REOPEN_GUARD = 0.3  # s : le clic sur l'icône qui vient de masquer le panneau ne le rouvre pas / the click that hid it does not reopen it
+SETTING_MINI_POSITION = "mini_position"  # où l'on a laissé la fenêtre du mode mini / where the mini mode window was left
 NAME_WIDTH = 190
 
 
@@ -137,18 +138,22 @@ def search_apps(apps: list[AppEntry], text: str, limit: int = LISTED) -> list[Ap
 
 
 class MiniPanel(QWidget):
-    """Le panneau de la maquette D, au-dessus de l'icône. / Mockup D's panel, above the icon."""
+    """La fenêtre du mode mini (maquette D) : barre de titre avec Réduire et Fermer, bouton dans la barre des
+    tâches, taille qui suit le contenu. Fermer la range : FastSweep continue dans la zone de notification.
+
+    The mini mode window (mockup D): title bar with Minimize and Close, a taskbar button, a size that follows the
+    content. Closing puts it away: FastSweep keeps running in the notification area.
+    """
 
     def __init__(self, host):
-        flags = Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
+        flags = (Qt.WindowType.Window | Qt.WindowType.CustomizeWindowHint | Qt.WindowType.WindowTitleHint
+                 | Qt.WindowType.WindowSystemMenuHint | Qt.WindowType.WindowMinimizeButtonHint
+                 | Qt.WindowType.WindowCloseButtonHint)  # pas d'agrandissement / no maximize
         super().__init__(None, flags)
         self.host = host
-        self.setWindowTitle(APP_NAME)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)  # coins arrondis / rounded corners
-        self.setFixedWidth(WIDTH)
         self.targets: list[processes.Target] = []
         self.loaded = False
-        self.hidden_at = 0.0
+        self.placed = False  # position choisie à la première ouverture / position chosen on first opening
         self._worker: TaskWorker | None = None
         self.rows: list[QFrame] = []
         self.refresh_timer = QTimer(self)
@@ -169,8 +174,10 @@ class MiniPanel(QWidget):
     def build_ui(self) -> None:
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)  # la fenêtre suit le contenu / the window follows the content
         frame = QFrame()
         frame.setObjectName("miniFrame")
+        frame.setFixedWidth(WIDTH)
         outer.addWidget(frame)
         layout = QVBoxLayout(frame)
         layout.setContentsMargins(14, 14, 14, 14)
@@ -255,7 +262,7 @@ class MiniPanel(QWidget):
         self.dark, self.c = dark, colors(dark)
         c = self.c
         self.setStyleSheet(theme_stylesheet(dark) + f"""
-            #miniFrame {{ background: {c["popup"]}; border: 1px solid {c["cardStroke"]}; border-radius: 8px; }}
+            #miniFrame {{ background: {c["popup"]}; }}
             #miniBrand, #miniSection {{ font-weight: 600; }}
             #miniSection {{ font-size: 12px; }}
             #miniMuted, #miniMore, #miniDetail {{ color: {c["text2"]}; font-size: 11px; }}
@@ -279,9 +286,11 @@ class MiniPanel(QWidget):
         for name, glyph in (("explorer", "undo"), ("restore", "shield"), ("history", "history")):
             self.tiles[name].setIcon(glyph_icon(glyph, c["accent"], size=18))
         self.search_icon.setIcon(glyph_icon("search", c["text2"]))
+        set_dark_title_bar(self, dark)
         self.populate()
 
     def update_copy(self) -> None:
+        self.setWindowTitle(f"{APP_NAME} — {self.t('mini_mode')}")
         self.beta_badge.setText(self.t("beta_badge"))
         self.settings_btn.setToolTip(self.t("settings"))
         self.settings_btn.setAccessibleName(self.t("settings"))
@@ -298,13 +307,35 @@ class MiniPanel(QWidget):
     # --- Affichage / Showing -----------------------------------------------------------------------
 
     def popup(self, anchor: QRect | None = None) -> None:
-        """Ouvre le panneau au-dessus de l'icône, ou en bas à droite de l'écran si Windows ne donne pas sa place.
+        """Affiche la fenêtre (restaurée si elle était réduite) et la met au premier plan.
 
-        Opens the panel above the icon, or at the bottom right of the screen when Windows does not give its place.
+        Shows the window (restored if it was minimized) and brings it to the front.
         """
-        self.search.clear()
+        if not self.isVisible():
+            self.search.clear()
         self.populate()
-        self.adjustSize()
+        if self.isMinimized():
+            self.showNormal()
+        else:
+            self.show()
+        if not self.placed:
+            self.place(anchor)
+        self.raise_()
+        self.activateWindow()
+        self.load()
+        self.refresh_timer.start()
+
+    def place(self, anchor: QRect | None = None) -> None:
+        """Là où on l'a laissée la dernière fois, sinon au-dessus de l'icône (ou en bas à droite de l'écran).
+
+        Where it was left last time, otherwise above the icon (or at the bottom right of the screen).
+        """
+        self.placed = True
+        saved = self.host.settings.value(SETTING_MINI_POSITION)
+        frame = self.frameGeometry()  # barre de titre comprise / title bar included
+        if isinstance(saved, QPoint) and QGuiApplication.screenAt(saved + QPoint(frame.width() // 2, 16)) is not None:
+            self.move(saved)
+            return
         screen, point = None, None
         if anchor is not None and anchor.isValid():
             point = anchor.center()
@@ -312,52 +343,62 @@ class MiniPanel(QWidget):
         if screen is None:
             screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
             point = screen.availableGeometry().bottomRight() if screen is not None else QCursor.pos()
-        if screen is not None:
-            area = screen.availableGeometry()  # sans la barre des tâches / without the taskbar
-            x = min(max(point.x() - self.width() // 2, area.left() + MARGIN), area.right() - MARGIN - self.width())
-            if point.y() < area.center().y():  # barre des tâches en haut / taskbar at the top
-                y = area.top() + MARGIN
-            else:
-                y = area.bottom() - MARGIN - self.height()
-            self.move(QPoint(x, y))
-        self.show()
-        self.raise_()
-        self.activateWindow()
-        self.load()
-        self.refresh_timer.start()
+        if screen is None:
+            return
+        area = screen.availableGeometry()  # sans la barre des tâches / without the taskbar
+        x = min(max(point.x() - frame.width() // 2, area.left() + MARGIN), area.right() - MARGIN - frame.width())
+        if point.y() < area.center().y():  # barre des tâches en haut / taskbar at the top
+            y = area.top() + MARGIN
+        else:
+            y = area.bottom() - MARGIN - frame.height()
+        self.move(QPoint(x, max(y, area.top())))
 
-    def toggle(self, anchor: QRect | None = None) -> None:
-        if self.isVisible():
-            self.hide()
-        elif time.monotonic() - self.hidden_at > REOPEN_GUARD:
-            self.popup(anchor)
+    def remember_position(self) -> None:
+        if self.placed and not self.isMinimized():
+            self.host.settings.setValue(SETTING_MINI_POSITION, self.pos())
 
     def hideEvent(self, event) -> None:
-        self.hidden_at = time.monotonic()
+        self.remember_position()
         self.refresh_timer.stop()
         super().hideEvent(event)
 
-    def event(self, event) -> bool:
-        # Comme le menu de l'horloge : cliquer ailleurs le masque (pas pendant une boîte de dialogue).
-        # Like the clock's menu: clicking elsewhere hides it (not while a dialog box is open).
-        if event.type() == QEvent.Type.WindowDeactivate and QApplication.activeModalWidget() is None:
-            QTimer.singleShot(0, self.hide)
-        return super().event(event)
+    def changeEvent(self, event) -> None:
+        # Réduite : plus de relecture des applications. / Minimized: no more reading of the applications.
+        if event.type() == QEvent.Type.WindowStateChange:
+            if self.isMinimized():
+                self.refresh_timer.stop()
+            elif self.isVisible():
+                self.refresh_timer.start()
+                self.load()
+        super().changeEvent(event)
+
+    def closeEvent(self, event) -> None:
+        """Le bouton Fermer range la fenêtre ; FastSweep continue dans la zone de notification.
+
+        The Close button puts the window away; FastSweep keeps running in the notification area.
+        """
+        self.remember_position()
+        self.refresh_timer.stop()
+        super().closeEvent(event)
+        if self.host.mini.active and not self.host.isVisible() and not self.host._quitting:
+            self.host.mini.window_hidden()  # la bulle « FastSweep continue ici », une fois / the "still running" balloon, once
+
+    def shutdown(self) -> None:
+        """Arrêt de FastSweep : attendre la lecture en cours. / FastSweep stopping: wait for the read in progress."""
+        self.refresh_timer.stop()
+        self.close()
+        if self._worker is not None:
+            self._worker.wait()
 
     def keyPressEvent(self, event) -> None:
-        if event.key() == Qt.Key.Key_Escape:
-            if self.search.text():
-                self.search.clear()
-            else:
-                self.hide()
+        if event.key() == Qt.Key.Key_Escape and self.search.text():
+            self.search.clear()
             return
         super().keyPressEvent(event)
 
     def set_status(self, text: str, seconds: int = 6) -> None:
         self.status_label.setText(text)
         self.status_label.setVisible(bool(text))
-        if self.isVisible():
-            self.adjustSize()
         if text:
             self.status_timer.start(seconds * 1000)
 
@@ -417,8 +458,6 @@ class MiniPanel(QWidget):
         self.close_all_btn.setText(self.t("mini_close_all").format(count=count))
         self.close_all_btn.setVisible(not searching)
         self.close_all_btn.setEnabled(count > 0)
-        if self.isVisible():
-            self.adjustSize()
 
     def make_row(self, icon, name: str, detail: str, glyph: str, label: str, action) -> QFrame:
         row = QFrame()
@@ -512,32 +551,24 @@ class MiniPanel(QWidget):
     def restart_explorer(self) -> None:
         if self.host_busy():
             return
-        self.hide()
         self.host.open_page.restart_explorer()  # demande confirmation / asks for confirmation
 
     def create_point(self) -> None:
         if self.host_busy():
             return
-        self.hide()
         self.host.bring_to_front()
         self.host.switch_mode("restore")
         self.host.restore_page.create_point()
 
     def show_history(self) -> None:
-        self.hide()
         self.host.show_history()
-
-    def closeEvent(self, event) -> None:
-        self.refresh_timer.stop()
-        if self._worker is not None:
-            self._worker.wait()
-        super().closeEvent(event)
 
 
 class MiniMode(QObject):
-    """Icône de la zone de notification : clic → panneau, double-clic → fenêtre, clic droit → Ouvrir / Rechercher / Quitter.
+    """Icône de la zone de notification : clic → fenêtre du mode mini, double-clic → fenêtre principale,
+    clic droit → Ouvrir / Rechercher / Quitter.
 
-    Notification-area icon: click → panel, double-click → window, right-click → Open / Search / Quit.
+    Notification-area icon: click → mini mode window, double-click → main window, right-click → Open / Search / Quit.
     """
 
     def __init__(self, host):
@@ -565,18 +596,14 @@ class MiniMode(QObject):
 
     def activated(self, reason) -> None:
         if reason == QSystemTrayIcon.ActivationReason.Trigger:
-            self.show_panel(toggle=True)
+            self.show_panel()
         elif reason == QSystemTrayIcon.ActivationReason.DoubleClick:
             self.host.bring_to_front()
 
-    def show_panel(self, toggle: bool = False) -> None:
+    def show_panel(self) -> None:
         if self.panel is None:
             self.panel = MiniPanel(self.host)
-        anchor = self.icon.geometry() if self.active else None
-        if toggle:
-            self.panel.toggle(anchor)
-        else:
-            self.panel.popup(anchor)
+        self.panel.popup(self.icon.geometry() if self.active else None)
 
     def window_hidden(self) -> None:
         """La fenêtre vient d'être rangée : le dire une seule fois. / The window was just put away: say so only once."""
@@ -600,4 +627,4 @@ class MiniMode(QObject):
     def close(self) -> None:
         self.icon.hide()
         if self.panel is not None:
-            self.panel.close()
+            self.panel.shutdown()

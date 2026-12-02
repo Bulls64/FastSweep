@@ -18,7 +18,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QApplication, QLabel, QToolButton
 from PySide6.QtTest import QTest
 from fastsweep import backdrop, cleanup, dialogs, glyphs, history, i18n, icons, inventory, models, system, theme, uninstall, widgets, workers
@@ -1708,20 +1708,52 @@ class HelperTests(unittest.TestCase):
         with patch.object(window.open_page, "restart_explorer") as explorer:
             panel.tiles["explorer"].click()
         explorer.assert_called_once()
-        self.assertFalse(panel.isVisible())
+        self.assertTrue(panel.isVisible())  # une fenêtre : elle reste ouverte / a window: it stays open
         with patch.object(window.restore_page, "create_point") as create:
-            panel.hidden_at = 0
-            window.mini.show_panel()
             panel.tiles["restore"].click()
         create.assert_called_once()
         self.assertEqual(window.active_page, "restore")
         with patch.object(window, "show_history") as history_dialog:
-            window.mini.show_panel()
             panel.tiles["history"].click()
         history_dialog.assert_called_once()
-        window.mini.show_panel()
-        panel.settings_btn.click()
+        self.assertTrue(panel.isVisible())
+        panel.settings_btn.click()  # passer à la fenêtre principale / switch to the main window
         self.assertEqual(window.active_page, "settings")
+        self.assertFalse(panel.isVisible())
+
+    def test_mini_mode_is_a_window_that_can_be_minimized_or_closed(self):
+        window, panel, _ = self.mini_window()
+        flags = panel.windowFlags()
+        for flag in (Qt.WindowType.WindowMinimizeButtonHint, Qt.WindowType.WindowCloseButtonHint,
+                     Qt.WindowType.WindowTitleHint):
+            self.assertTrue(flags & flag, flag)
+        self.assertFalse(flags & Qt.WindowType.WindowMaximizeButtonHint)  # taille fixe / fixed size
+        self.assertFalse(flags & Qt.WindowType.FramelessWindowHint)
+        self.assertNotEqual(flags & Qt.WindowType.Tool, Qt.WindowType.Tool)  # bouton dans la barre des tâches / taskbar button
+        self.assertEqual(panel.windowTitle(), f"FastSweep — {window.t('mini_mode')}")
+        panel.activateWindow()
+        panel.event(QEvent(QEvent.Type.WindowDeactivate))
+        QTest.qWait(10)
+        self.assertTrue(panel.isVisible())  # cliquer ailleurs ne la masque plus / clicking elsewhere no longer hides it
+        self.assertTrue(panel.refresh_timer.isActive())
+        panel.showMinimized()
+        QTest.qWait(10)
+        if panel.isMinimized():  # selon la plateforme hors écran / depending on the offscreen platform
+            self.assertFalse(panel.refresh_timer.isActive())
+            window.mini.show_panel()  # clic sur l'icône : restaurée / icon click: restored
+            self.assertFalse(panel.isMinimized())
+        panel.move(123, 98)
+        window.mini.active = True
+        self.addCleanup(setattr, window.mini, "active", False)
+        with patch.object(window.mini, "window_hidden") as hint:
+            panel.close()  # Fermer : rangée, FastSweep continue / Close: put away, FastSweep keeps running
+        self.assertFalse(panel.isVisible())
+        hint.assert_called_once()  # fenêtre principale cachée : la bulle, une fois / main window hidden: the balloon, once
+        self.assertEqual(window.settings.value(mini.SETTING_MINI_POSITION), panel.pos())
+        reopened = mini.MiniPanel(window)  # prochaine ouverture : même endroit / next opening: same place
+        self.addCleanup(reopened.close)
+        reopened.popup()
+        self.assertEqual(reopened.pos(), panel.pos())
 
     def test_powershell_strings_double_every_kind_of_apostrophe(self):
         # PowerShell ferme aussi une chaîne sur ’ ‘ ‚ ‛ : toutes doublées. / PowerShell also ends a string on ’ ‘ ‚ ‛: all doubled.
@@ -1919,7 +1951,6 @@ class HelperTests(unittest.TestCase):
         self.assertFalse(window.isVisible())
         window.show()
         panel.hide()
-        panel.hidden_at = 0
         window.mini_btn.click()  # « Mode mini » : fenêtre rangée, panneau ouvert / window away, panel open
         self.assertFalse(window.isVisible())
         self.assertTrue(panel.isVisible())
