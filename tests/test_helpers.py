@@ -22,7 +22,7 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QApplication, QLabel, QToolButton
 from PySide6.QtTest import QTest
 from fastsweep import backdrop, cleanup, dialogs, glyphs, history, i18n, icons, inventory, models, system, theme, uninstall, widgets, workers
-from fastsweep import about, background_page, instance, mini, open_apps_page, palette, processes, restore_page, restore_points, signing, table_page, update_ui, updater
+from fastsweep import about, background_page, instance, mini, open_apps_page, temp_files, temp_page, palette, processes, restore_page, restore_points, signing, table_page, update_ui, updater
 from fastsweep import window as main_window
 from fake_windows import FAKE_PID, FakeSystem
 
@@ -1936,6 +1936,72 @@ class HelperTests(unittest.TestCase):
             with patch.object(main_window, "relaunch_as_admin", return_value=True):
                 window.elevate_application()
             self.assertEqual(quit_app.call_count, 2)
+
+    # --- Fichiers temporaires / Temporary files -------------------------------------------------------
+
+    def temp_window(self, admin: bool = False):
+        window = self.checkbox_window()
+        self.addCleanup(window.close)
+        page = window.temp_page
+        patcher = patch.object(temp_files, "is_admin", return_value=admin)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        reports = [temp_files.Report("user_temp", files=12, size=300 * 1024 * 1024, recent=3, roots=[r"C:\U\Temp"]),
+                   temp_files.Report("windows_temp", files=4, size=50 * 1024 * 1024, roots=[r"C:\Windows\Temp"]),
+                   temp_files.Report("crash_dumps", refused=temp_files.MISSING),
+                   temp_files.Report("error_reports", files=2, size=1024 * 1024),
+                   temp_files.Report("system_error_reports", files=1, size=2048),
+                   temp_files.Report("recycle_bin", files=7, size=900 * 1024 * 1024)]
+        page.loaded(reports)
+        return window, page
+
+    def test_temp_page_checks_the_safe_locations_by_default(self):
+        window, page = self.temp_window(admin=False)
+        self.assertEqual(page.table.rowCount(), 6)
+        # Ni la Corbeille (jamais d'office), ni ce qui demande l'administrateur, ni l'introuvable.
+        # Neither the Recycle Bin (never by default), nor what needs administrator, nor what is missing.
+        self.assertEqual({l.key for l in page.checked_locations()}, {"user_temp", "error_reports"})
+        self.assertEqual(page.table.item(1, temp_page.COL_SIZE).text(), window.t("tmp_admin"))
+        self.assertEqual(page.table.item(2, temp_page.COL_SIZE).text(), window.t("tmp_missing"))
+        self.assertIn(window.t("tmp_kept_recent").format(count=3), page.table.item(0, temp_page.COL_FILES).toolTip())
+        self.assertIn("301", page.clean_btn.text())  # 300 Mo + 1 Mo cochés / 300 MB + 1 MB checked
+        admin_window, admin_page = self.temp_window(admin=True)
+        self.assertEqual({l.key for l in admin_page.checked_locations()},
+                         {"user_temp", "windows_temp", "error_reports", "system_error_reports"})
+
+    def test_temp_page_cleans_after_confirmation_and_records_it(self):
+        window, page = self.temp_window()
+        with patch.object(temp_page.MessageBox, "question", return_value=temp_page.MessageBox.StandardButton.No), \
+                patch.object(window, "run_background") as run:
+            window.switch_mode("temp")
+            window.delete_current()  # Suppr / Del
+        run.assert_not_called()  # refusé / declined
+        with patch.object(temp_page.MessageBox, "question", return_value=temp_page.MessageBox.StandardButton.Yes) as ask, \
+                patch.object(window, "run_background") as run, \
+                patch.object(temp_files, "clean", return_value=[]) as clean:
+            page.clean_checked()
+            run.call_args.args[0]()  # la tâche lancée en arrière-plan / the background task
+        self.assertIn(window.t("tmp_user_temp"), ask.call_args.args[2])
+        clean.assert_called_once_with(["user_temp", "error_reports"], True)
+        with patch.object(window, "record_history") as record, \
+                patch.object(temp_page.MessageBox, "information") as info:
+            page.cleaned([temp_files.Report("user_temp", files=10, size=200 * 1024 * 1024, in_use=2)])
+        self.assertEqual(record.call_args.args[1:3], ("clean_temp", "partial"))
+        info.assert_called_once()  # 2 éléments laissés : expliqué / 2 items left: explained
+        self.assertIn("200", page.status_label.text())
+
+    def test_temp_page_scans_once_on_opening_then_on_request(self):
+        window = self.checkbox_window()
+        self.addCleanup(window.close)
+        with patch.object(window.temp_page, "load") as load:
+            window.switch_mode("temp")
+            load.assert_called_once()
+            window.temp_page._loaded = True
+            window.switch_mode("classic")
+            window.switch_mode("temp")
+            load.assert_called_once()  # pas de nouvelle analyse à chaque visite / no new scan on each visit
+            window.refresh_current()  # F5
+            self.assertEqual(load.call_count, 2)
 
     def test_closing_the_window_in_mini_mode_keeps_fastsweep_running(self):
         window, panel, _ = self.mini_window()

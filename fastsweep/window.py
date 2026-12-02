@@ -62,6 +62,7 @@ from .open_apps_page import (
     error_text,
 )
 from .background_page import BackgroundPage
+from .temp_page import TempFilesPage
 from .mini import SETTING_BETA, SETTING_MINI, SETTING_MINI_AT_START, MiniMode, create_desktop_shortcut, mini_enabled
 from .palette import CommandPalette, PaletteHotkey
 from .restore_page import RestorePointsPage
@@ -104,7 +105,7 @@ MAXIMIZED_TOP_INSET = 8
 # Mode compact : fenêtre plus petite, volet réduit aux icônes, lignes resserrées.
 # Compact mode: smaller window, icon-only sidebar, tighter rows.
 SETTING_COMPACT = "compact"
-NORMAL_SIZE, NORMAL_MINIMUM = QSize(1160, 760), QSize(950, 650)
+NORMAL_SIZE, NORMAL_MINIMUM = QSize(1160, 760), QSize(950, 690)  # 690 : le volet tient sans écraser son en-tête / the sidebar fits without squeezing its header
 COMPACT_SIZE, COMPACT_MINIMUM = QSize(820, 560), QSize(640, 440)
 MINI_BUTTON_HEIGHT = 40  # le bouton « Mode mini » du volet agrandit la hauteur minimale / the sidebar's "Mini mode" button adds to the minimum height
 SIDEBAR_WIDTH, SIDEBAR_COMPACT_WIDTH = 248, 56
@@ -278,6 +279,9 @@ class MainWindow(QMainWindow):
         self.background_nav = NavButton()  # repris de CloseAllPython / taken from CloseAllPython
         self.background_nav.clicked.connect(lambda: self.switch_mode("background"))
         side.addWidget(self.background_nav)
+        self.temp_nav = NavButton()
+        self.temp_nav.clicked.connect(lambda: self.switch_mode("temp"))
+        side.addWidget(self.temp_nav)
         self.restore_nav = NavButton()
         self.restore_nav.clicked.connect(lambda: self.switch_mode("restore"))
         side.addWidget(self.restore_nav)
@@ -363,6 +367,8 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self.open_page)
         self.background_page = BackgroundPage(self)
         self.pages.addWidget(self.background_page)
+        self.temp_page = TempFilesPage(self)
+        self.pages.addWidget(self.temp_page)
         self.restore_page = RestorePointsPage(self)
         self.pages.addWidget(self.restore_page)
         self.settings_page = SettingsPage(self)
@@ -443,7 +449,8 @@ class MainWindow(QMainWindow):
         self.nav_label.setText(self.t("all"))
         self.system_label.setText(self.t("system_section"))
         for button, key in ((self.classic_nav, "classic"), (self.store_nav, "store"), (self.open_nav, "open_apps"),
-                            (self.background_nav, "background"), (self.restore_nav, "restore_points"), (self.settings_nav, "settings"),
+                            (self.background_nav, "background"), (self.temp_nav, "temp_files"),
+                            (self.restore_nav, "restore_points"), (self.settings_nav, "settings"),
                             (self.restore_backup_btn, "restore_backup"), (self.history_btn, "history")):
             self.label_button(button, self.t(key))
         self.refresh_update_button()
@@ -456,6 +463,9 @@ class MainWindow(QMainWindow):
         elif self.active_page == "background":
             self.page_title.setText(self.t("background"))
             self.page_hint.setText(self.t("background_hint"))
+        elif self.active_page == "temp":
+            self.page_title.setText(self.t("temp_files"))
+            self.page_hint.setText(self.t("temp_files_hint"))
         elif self.active_page == "settings":
             self.page_title.setText(self.t("settings"))
             self.page_hint.setText(self.t("settings_hint"))
@@ -500,6 +510,7 @@ class MainWindow(QMainWindow):
         self.update_check_ui()  # compteur et libellé du bouton / counter and button label
         self.open_page.update_copy()
         self.background_page.update_copy()
+        self.temp_page.update_copy()
         self.restore_page.update_copy()
         self.settings_page.update_copy()
         if self.palette is not None:
@@ -528,7 +539,8 @@ class MainWindow(QMainWindow):
         """
         c = colors(self.dark)
         for button, name in ((self.classic_nav, "apps"), (self.store_nav, "store"), (self.open_nav, "window"),
-                             (self.background_nav, "memory"), (self.restore_nav, "timeline"), (self.settings_nav, "settings")):
+                             (self.background_nav, "memory"), (self.temp_nav, "sweep"), (self.restore_nav, "timeline"),
+                             (self.settings_nav, "settings")):
             button.setIcon(glyph_icon(name, c["text"], c["accent"]))  # accent quand la page est active / accent when active
             button.set_accent(QColor(c["accent"]))
         for button, name in ((self.restore_backup_btn, "undo"), (self.history_btn, "history"),
@@ -551,6 +563,7 @@ class MainWindow(QMainWindow):
         self.restore_page.set_theme(self.dark)
         self.open_page.set_theme(self.dark)
         self.background_page.set_theme(self.dark)
+        self.temp_page.set_theme(self.dark)
 
     def apply_theme(self) -> None:
         self.setStyleSheet(theme_stylesheet(self.dark, self._translucent))
@@ -751,6 +764,7 @@ class MainWindow(QMainWindow):
         self.table.set_compact(compact, COMPACT_ROW_HEIGHT if compact else ROW_HEIGHT)
         self.open_page.set_compact(compact)
         self.background_page.set_compact(compact)
+        self.temp_page.set_compact(compact)
         self.restore_page.set_compact(compact)
 
     # --- Palette de recherche / Search palette ---------------------------------------------------------
@@ -885,14 +899,14 @@ class MainWindow(QMainWindow):
         return background_opacity()
 
     def switch_mode(self, mode: str) -> None:
-        """Ouvre une page : « classic » ou « store » (liste d'applications), « open », « background », « restore »
-        ou « settings ».
+        """Ouvre une page : « classic » ou « store » (liste d'applications), « open », « background », « temp »,
+        « restore » ou « settings ».
 
-        Opens a page: "classic" or "store" (application list), "open", "background", "restore" or "settings".
+        Opens a page: "classic" or "store" (application list), "open", "background", "temp", "restore" or "settings".
         """
-        page = mode if mode in ("open", "background", "restore", "settings") else "apps"
+        page = mode if mode in ("open", "background", "temp", "restore", "settings") else "apps"
         for button, name in ((self.classic_nav, "classic"), (self.store_nav, "store"), (self.open_nav, "open"),
-                             (self.background_nav, "background"), (self.restore_nav, "restore"),
+                             (self.background_nav, "background"), (self.temp_nav, "temp"), (self.restore_nav, "restore"),
                              (self.settings_nav, "settings")):
             button.setChecked(mode == name)
         list_changed = page == "apps" and self.mode != mode
@@ -900,7 +914,8 @@ class MainWindow(QMainWindow):
             return
         self.active_page = page
         self.pages.setCurrentWidget({"apps": self.apps_page, "open": self.open_page, "background": self.background_page,
-                                     "restore": self.restore_page, "settings": self.settings_page}[page])
+                                     "temp": self.temp_page, "restore": self.restore_page,
+                                     "settings": self.settings_page}[page])
         if list_changed:
             self.mode = mode
             self.selected = None
@@ -913,9 +928,11 @@ class MainWindow(QMainWindow):
             self.open_page.load()  # les fenêtres changent sans cesse : relues à chaque ouverture / windows keep changing
         elif page == "background":
             self.background_page.load()  # les processus aussi / processes too
+        elif page == "temp" and not self.temp_page._loaded:
+            self.temp_page.load()  # analysé à la première ouverture, puis sur demande / scanned on first opening, then on request
 
     def focus_search(self) -> None:
-        if self.active_page in ("settings", "background"):  # pas de recherche sur ces pages / no search on these pages
+        if self.active_page in ("settings", "background", "temp"):  # pas de recherche sur ces pages / no search on these pages
             return
         search = {"restore": self.restore_page.search, "open": self.open_page.search}.get(self.active_page, self.search)
         search.setFocus()
@@ -929,6 +946,8 @@ class MainWindow(QMainWindow):
             self.open_page.load()
         elif self.active_page == "background":
             self.background_page.load()
+        elif self.active_page == "temp":
+            self.temp_page.load()
         elif self.active_page == "settings":
             return
         else:
@@ -946,6 +965,8 @@ class MainWindow(QMainWindow):
             self.open_page.close_checked()
         elif self.active_page == "background":
             self.background_page.end_checked()
+        elif self.active_page == "temp":
+            self.temp_page.clean_checked()
         elif self.active_page == "settings":
             return
         else:
@@ -998,6 +1019,7 @@ class MainWindow(QMainWindow):
         self.restore_page.set_busy(busy)
         self.open_page.set_busy(busy)
         self.background_page.set_busy(busy)
+        self.temp_page.set_busy(busy)
         if busy:
             self.status_label.setText(self.t("busy"))
 

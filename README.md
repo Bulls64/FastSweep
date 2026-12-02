@@ -62,6 +62,12 @@ FastSweep lists the desktop programs and Microsoft Store apps installed on your 
 - Check processes (or select them) to **End** them (stopped at once) or **Restart** them: FastSweep reads each one's original command line first, stops it, then starts it again with the same arguments; identical helper instances are started only once. As administrator, a process that ran with normal rights is never restarted elevated (it goes through File Explorer, which only works without arguments; otherwise FastSweep says so and leaves it running). Windows processes have a lock and can be neither ended nor restarted. Both actions are confirmed (setting shared with *Open applications*) and kept in the history; `Del` ends the checked processes.
 - A **Task Manager** button opens the Windows Task Manager.
 
+**Temporary files**
+- The **Temporary files** page shows, for each location, how many items it holds and the space they take: your account's TEMP folder, Windows' Temp folder, crash dumps, error reports (yours and Windows') and the Recycle Bin.
+- Check the locations to clean (all but the Recycle Bin are checked by default), then **Clean**: files are deleted permanently, after confirmation, and the cleanup is kept in the history; `Del` does the same.
+- Files a program still uses are left and counted apart; by default, so is everything changed in the last 24 hours (installs or programs in progress), which *Skip files less than 24 h old* turns off.
+- Windows' locations need administrator rights. Safety, since these folders (and the TEMP variable) can be changed without rights: each location must bear its expected name and hold no personal or program folder (a TEMP diverted to System32 or the profile is refused), links and junctions inside are deleted themselves and never followed, and right before each deletion the item must still really be inside the location.
+
 **Restore points**
 - A dedicated page lists the system restore points, newest first, with search and checkboxes.
 - Delete the points you no longer need, or create a new one.
@@ -157,11 +163,12 @@ py -m unittest discover -s tests -v
 | `fastsweep/cleanup.py` | Registry and file leftovers, backups, Recycle Bin |
 | `fastsweep/restore_points.py` | Listing and deleting restore points, protection of the newest |
 | `fastsweep/processes.py`, `winproc.py` | Open windows and applications, forced or graceful closing, File Explorer (Win32 via ctypes) |
+| `fastsweep/temp_files.py` | Temporary files: locations, safeguards, scan and cleanup, Recycle Bin |
 | `fastsweep/updater.py`, `update_ui.py` | Update from GitHub releases: lookup, verified download, executable swap; update window |
 | `fastsweep/about.py` | About section of Settings |
 | `fastsweep/settings_page.py` | Settings page |
 | `fastsweep/palette.py` | Search palette and its global shortcut |
-| `fastsweep/window.py`, `open_apps_page.py`, `background_page.py`, `restore_page.py`, `dialogs.py` | Interface |
+| `fastsweep/window.py`, `open_apps_page.py`, `background_page.py`, `temp_page.py`, `restore_page.py`, `dialogs.py` | Interface |
 | `fastsweep/widgets.py`, `theme.py`, `glyphs.py`, `backdrop.py` | WinUI components, themes, icons, Acrylic |
 | `fastsweep/i18n.py` | English and French texts |
 | `tests/` | Unit and interface tests |
@@ -214,6 +221,12 @@ FastSweep liste les programmes classiques et les applications Microsoft Store in
 - La liste est lue d'un seul appel système qui n'ouvre aucun processus : elle fonctionne sans droits administrateur.
 - Cochez des processus (ou sélectionnez-les) pour les **Terminer** (arrêtés aussitôt) ou les **Redémarrer** : FastSweep lit d'abord la ligne de commande d'origine de chacun, l'arrête, puis le relance avec les mêmes arguments ; des instances annexes identiques ne sont relancées qu'une fois. En administrateur, un processus qui tournait avec les droits normaux n'est jamais relancé en administrateur (il passe par l'Explorateur, ce qui ne marche que sans arguments ; sinon FastSweep le signale et le laisse tourner). Les processus de Windows ont un cadenas et ne peuvent être ni terminés ni redémarrés. Les deux actions sont confirmées (réglage commun avec *Applications ouvertes*) et notées dans l'historique ; `Suppr` termine les processus cochés.
 - Un bouton **Gestionnaire des tâches** ouvre celui de Windows.
+
+**Fichiers temporaires**
+- La page **Fichiers temporaires** indique, pour chaque emplacement, le nombre d'éléments et la place qu'ils occupent : dossier TEMP de votre compte, dossier Temp de Windows, vidages après plantage, rapports d'erreurs (les vôtres et ceux de Windows) et Corbeille.
+- Cochez les emplacements à nettoyer (tous sauf la Corbeille le sont d'office), puis **Nettoyer** : les fichiers sont supprimés définitivement, après confirmation, et le nettoyage est noté dans l'historique ; `Suppr` fait de même.
+- Les fichiers encore utilisés par un programme sont laissés et comptés à part ; par défaut, tout ce qui a été modifié ces dernières 24 heures aussi (installations ou programmes en cours), ce que désactive *Ignorer les fichiers de moins de 24 h*.
+- Les emplacements de Windows demandent les droits administrateur. Sécurité, puisque ces dossiers (et la variable TEMP) se modifient sans droits : chaque emplacement doit porter le nom attendu et ne contenir aucun dossier personnel ou de programmes (un TEMP détourné vers System32 ou le profil est refusé), les liens et jonctions qu'il contient sont supprimés eux-mêmes sans jamais être suivis, et juste avant chaque suppression l'élément doit toujours se trouver réellement dans l'emplacement.
 
 **Points de restauration**
 - Une page dédiée liste les points de restauration du système, du plus récent au plus ancien, avec recherche et cases à cocher.
@@ -310,11 +323,12 @@ py -m unittest discover -s tests -v
 | `fastsweep/cleanup.py` | Résidus du registre et des fichiers, sauvegardes, Corbeille |
 | `fastsweep/restore_points.py` | Lecture et suppression des points de restauration, protection du plus récent |
 | `fastsweep/processes.py`, `winproc.py` | Fenêtres et applications ouvertes, fermeture forcée ou douce, Explorateur (Win32 via ctypes) |
+| `fastsweep/temp_files.py` | Fichiers temporaires : emplacements, garde-fous, analyse et nettoyage, Corbeille |
 | `fastsweep/updater.py`, `update_ui.py` | Mise à jour depuis les releases GitHub : recherche, téléchargement vérifié, remplacement de l'exécutable ; fenêtre de mise à jour |
 | `fastsweep/about.py` | Section « À propos » des Réglages |
 | `fastsweep/settings_page.py` | Page Réglages |
 | `fastsweep/palette.py` | Palette de recherche et son raccourci global |
-| `fastsweep/window.py`, `open_apps_page.py`, `background_page.py`, `restore_page.py`, `dialogs.py` | Interface |
+| `fastsweep/window.py`, `open_apps_page.py`, `background_page.py`, `temp_page.py`, `restore_page.py`, `dialogs.py` | Interface |
 | `fastsweep/widgets.py`, `theme.py`, `glyphs.py`, `backdrop.py` | Composants WinUI, thèmes, icônes, Acrylic |
 | `fastsweep/i18n.py` | Textes français et anglais |
 | `tests/` | Tests unitaires et d'interface |
