@@ -2558,6 +2558,18 @@ class HelperTests(unittest.TestCase):
             QTest.qWait(10)
         return condition()
 
+    def test_release_notes_split_into_one_language_each(self):
+        # Notes de docs/release-notes : FastSweep n'en affiche que la langue de l'interface (« --- » entre les deux).
+        # Notes in docs/release-notes: FastSweep shows only the interface language ("---" between the two).
+        folder = Path(__file__).resolve().parents[1] / "docs" / "release-notes"
+        files = sorted(folder.glob("v*.md"))
+        self.assertTrue(files)
+        for path in files:
+            text = path.read_text(encoding="utf-8")
+            french, english = updater.clean_notes(text, "fr", path.stem), updater.clean_notes(text, "en", path.stem)
+            self.assertTrue(french.startswith("## Français") and "## English" not in french, path.name)
+            self.assertTrue(english.startswith("## English") and "## Français" not in english, path.name)
+
     def test_update_task_delivers_results_in_the_interface_thread(self):
         class Receiver(update_ui.QObject):
             def __init__(self):

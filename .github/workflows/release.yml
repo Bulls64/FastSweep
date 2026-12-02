@@ -78,7 +78,8 @@ jobs:
       - name: Run tests
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m unittest discover -s tests -v
+        # faulthandler : un plantage natif (Qt) affiche sa pile d'appels. / a native (Qt) crash prints its stack.
+        run: python -X faulthandler -m unittest discover -s tests -v
 
       - name: Build ${{ matrix.exe }}
         shell: pwsh
