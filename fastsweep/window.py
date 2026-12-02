@@ -201,6 +201,7 @@ class MainWindow(QMainWindow):
         self.resize(COMPACT_SIZE if self.compact else NORMAL_SIZE)
         self.palette_hotkey = PaletteHotkey(self)  # Win+Maj+U, enregistré au premier affichage / registered on first show
         self._startup_done = False
+        self.single_instance = None  # canal de l'instance unique, branché par main.py / single-instance channel, set by main.py
         self._quitting = False  # « Quitter » du mode mini : fermer pour de bon / mini mode's "Quit": close for good
         self.build_ui()
         if self.compact:
@@ -598,6 +599,46 @@ class MainWindow(QMainWindow):
         self.palette_hotkey.register()  # winId() crée la fenêtre native au besoin / winId() creates the native window if needed
         if self.check_updates:
             QTimer.singleShot(STARTUP_UPDATE_DELAY_MS, self.startup_update_check)
+
+    def attach_instance(self, instance) -> None:
+        """Un second lancement de FastSweep réveille cette fenêtre au lieu d'ouvrir une autre instance.
+
+        A second launch of FastSweep wakes this window instead of opening another instance.
+        """
+        self.single_instance = instance
+        instance.activated.connect(self.activate_from_launch)
+
+    def activate_from_launch(self, mini_requested: bool) -> None:
+        """Second lancement : le panneau du mode mini (raccourci « Mode mini ») s'il est actif, sinon la fenêtre.
+
+        Second launch: the mini mode panel ("Mini mode" shortcut) when it is on, otherwise the window.
+        """
+        if mini_requested and self.mini.active:
+            self.mini.show_panel()
+        else:
+            self.bring_to_front()
+
+    def relaunch(self, launch) -> bool:
+        """Relance FastSweep (administrateur, mise à jour) : le canal est libéré avant, sinon la nouvelle instance
+        réveillerait celle-ci et s'arrêterait ; puis cette instance quitte vraiment, même en mode mini.
+
+        Relaunches FastSweep (administrator, update): the channel is freed first, otherwise the new instance would
+        wake this one and stop; then this instance really quits, even in mini mode.
+        """
+        instance = self.single_instance
+        if instance is not None:
+            instance.release()
+        try:
+            started = launch()
+        except OSError:
+            started = False
+            raise
+        finally:
+            if not started and instance is not None:
+                instance.listen()  # relance refusée ou impossible : on reste l'instance principale / refused or failed: still the main one
+        if started:
+            self.quit_app()
+        return bool(started)
 
     def open_at_start(self, mini_requested: bool = False) -> None:
         """Premier affichage : le panneau du mode mini (raccourci « Mode mini » ou réglage « Démarrer en mode mini »)
@@ -1584,9 +1625,7 @@ class MainWindow(QMainWindow):
         if self._busy:  # la fenêtre refuserait de se fermer : pas de seconde instance / the window would refuse to close
             MessageBox.information(self, APP_NAME, self.t("wait_to_close"))
             return
-        if relaunch_as_admin():
-            self.close()
-        else:
+        if not self.relaunch(relaunch_as_admin):
             MessageBox.information(self, APP_NAME, self.t("admin"))
 
     def show_details(self, row: int, column: int) -> None:
@@ -1776,8 +1815,6 @@ class MainWindow(QMainWindow):
             return
         self.record_history("FastSweep", "update", "success", {"from": __version__, "to": version})
         try:
-            updater.restart(exe)
+            self.relaunch(lambda: updater.restart(exe) or True)
         except OSError as exc:
             MessageBox.warning(self, APP_NAME, self.t("update_restart_error").format(error=exc))
-            return
-        self.close()

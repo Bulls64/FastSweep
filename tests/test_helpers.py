@@ -22,7 +22,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QLabel, QToolButton
 from PySide6.QtTest import QTest
 from fastsweep import backdrop, cleanup, dialogs, glyphs, history, i18n, icons, inventory, models, system, theme, uninstall, widgets, workers
-from fastsweep import about, background_page, mini, open_apps_page, palette, processes, restore_page, restore_points, signing, table_page, update_ui, updater
+from fastsweep import about, background_page, instance, mini, open_apps_page, palette, processes, restore_page, restore_points, signing, table_page, update_ui, updater
 from fastsweep import window as main_window
 from fake_windows import FAKE_PID, FakeSystem
 
@@ -1786,6 +1786,99 @@ class HelperTests(unittest.TestCase):
             page.mini_check.setChecked(False)
             self.assertFalse(page.mini_start_check.isEnabled())
             self.assertFalse(page.mini_shortcut_btn.isEnabled())
+
+    # --- Instance unique / Single instance -----------------------------------------------------------
+
+    def channel(self):
+        import uuid
+        first = instance.SingleInstance(f"FastSweepTest-{uuid.uuid4().hex}")
+        self.addCleanup(first.release)
+        received = []
+        first.activated.connect(received.append)
+        return first, received
+
+    def wait_for(self, condition, seconds: float = 3) -> None:
+        deadline = time.monotonic() + seconds
+        while not condition() and time.monotonic() < deadline:
+            self.qt_app.processEvents()
+            time.sleep(0.01)
+
+    def test_a_second_launch_wakes_the_first_instance(self):
+        first, received = self.channel()
+        second = instance.SingleInstance(first.name)
+        self.assertFalse(second.notify_running())  # personne n'écoute encore / nobody listens yet
+        self.assertTrue(first.listen())
+        self.assertTrue(second.notify_running(mini=True))
+        self.wait_for(lambda: received)
+        self.assertEqual(received, [True])  # mode mini demandé / mini mode requested
+        self.assertTrue(second.notify_running())
+        self.wait_for(lambda: len(received) == 2)
+        self.assertEqual(received, [True, False])
+        first.release()  # relance de FastSweep : la place est libre / FastSweep relaunching: the place is free
+        self.assertFalse(second.notify_running())
+        self.assertTrue(first.listen())
+
+    def test_the_channel_ignores_anything_but_its_two_messages(self):
+        from PySide6.QtNetwork import QLocalSocket
+        first, received = self.channel()
+        first.listen()
+        for payload in (b"open C:\\evil.exe", b"x" * 4096, b"sho"):
+            socket = QLocalSocket()
+            socket.connectToServer(first.name)
+            self.assertTrue(socket.waitForConnected(1000))
+            socket.write(payload)
+            socket.waitForBytesWritten(1000)
+            socket.disconnectFromServer()
+            self.wait_for(lambda: False, 0.2)
+        self.assertEqual(received, [])
+        pending = QLocalSocket()  # message à moitié envoyé pendant une relance / half-sent message during a relaunch
+        pending.connectToServer(first.name)
+        self.assertTrue(pending.waitForConnected(1000))
+        pending.write(b"sh")
+        pending.waitForBytesWritten(1000)
+        self.wait_for(lambda: first._buffers)
+        first.release()
+        self.wait_for(lambda: False, 0.1)
+        self.assertEqual(first._buffers, {})
+        self.assertTrue(first.listen())
+        self.assertNotIn("/", instance.server_name())  # nom sûr / safe name
+        self.assertTrue(instance.server_name().startswith("FastSweep-"))
+
+    def test_the_window_answers_a_second_launch(self):
+        window = self.checkbox_window()
+        self.addCleanup(window.close)
+        first, _received = self.channel()
+        first.listen()
+        window.attach_instance(first)
+        with patch.object(window, "bring_to_front") as front, patch.object(window.mini, "show_panel") as panel:
+            first.activated.emit(True)  # mode mini inactif : la fenêtre / mini mode off: the window
+            front.assert_called_once()
+            window.mini.active = True
+            first.activated.emit(True)
+            panel.assert_called_once()
+            first.activated.emit(False)
+            self.assertEqual(front.call_count, 2)
+        window.mini.active = False
+
+    def test_relaunching_frees_the_channel_and_really_quits(self):
+        window = self.checkbox_window()
+        self.addCleanup(window.close)
+        first, _received = self.channel()
+        first.listen()
+        window.attach_instance(first)
+        window.mini.active = True  # même en mode mini, la relance quitte / even in mini mode, relaunching quits
+        self.addCleanup(setattr, window.mini, "active", False)
+        listening = []
+        with patch.object(window, "quit_app") as quit_app:
+            self.assertTrue(window.relaunch(lambda: listening.append(first.server.isListening()) or True))
+            self.assertEqual(listening, [False])  # libéré avant la relance / freed before relaunching
+            quit_app.assert_called_once()
+            self.assertFalse(window.relaunch(lambda: False))  # UAC refusé / UAC declined
+            self.assertTrue(first.server.isListening())  # reste l'instance principale / still the main one
+            quit_app.assert_called_once()
+            with patch.object(main_window, "relaunch_as_admin", return_value=True):
+                window.elevate_application()
+            self.assertEqual(quit_app.call_count, 2)
 
     def test_closing_the_window_in_mini_mode_keeps_fastsweep_running(self):
         window, panel, _ = self.mini_window()

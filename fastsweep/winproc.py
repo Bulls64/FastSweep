@@ -575,6 +575,20 @@ WM_HOTKEY = 0x0312
 MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, MOD_NOREPEAT = 0x0001, 0x0002, 0x0004, 0x0008, 0x4000
 
 
+ASFW_ANY = 0xFFFFFFFF  # n'importe quel processus / any process
+
+
+def allow_set_foreground() -> bool:
+    """Cède le droit de passer au premier plan (seconde instance → première, qui ramène sa fenêtre).
+
+    Hands over the right to come to the front (second instance → first, which brings its window back).
+    """
+    user32 = system_dll("user32", use_last_error=True)
+    user32.AllowSetForegroundWindow.argtypes = (wintypes.DWORD,)
+    user32.AllowSetForegroundWindow.restype = wintypes.BOOL
+    return bool(user32.AllowSetForegroundWindow(ASFW_ANY))
+
+
 def register_hotkey(hwnd: int, hotkey_id: int, modifiers: int, virtual_key: int) -> bool:
     """Raccourci clavier valable dans tout Windows ; False si une autre application le possède déjà.
 

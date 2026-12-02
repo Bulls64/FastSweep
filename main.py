@@ -30,6 +30,7 @@ def main() -> int:
     from PySide6.QtGui import QFont, QIcon
     from PySide6.QtWidgets import QApplication
 
+    from fastsweep.instance import SingleInstance
     from fastsweep.mini import MINI_ARGUMENT
     from fastsweep.window import MainWindow
 
@@ -43,13 +44,21 @@ def main() -> int:
     app.setApplicationVersion(__version__)
     app.setOrganizationName(APP_NAME)
     app.setFont(QFont("Segoe UI Variable", 10))
+    # « --mini » : raccourci « Mode mini » du bureau (sans effet si le mode mini est désactivé).
+    # "--mini": the "Mini mode" desktop shortcut (no effect when mini mode is off).
+    mini_requested = MINI_ARGUMENT in sys.argv[1:]
+    # FastSweep tourne déjà : il est réveillé, et ce lancement s'arrête là.
+    # FastSweep is already running: it is woken up, and this launch stops there.
+    instance = SingleInstance()
+    if instance.notify_running(mini_requested):
+        return 0
+    instance.listen()
     icon = resource_path("assets/fastsweep.ico")
     if icon.is_file():
         app.setWindowIcon(QIcon(str(icon)))
     window = MainWindow(check_updates=True)
-    # « --mini » : raccourci « Mode mini » du bureau (sans effet si le mode mini est désactivé).
-    # "--mini": the "Mini mode" desktop shortcut (no effect when mini mode is off).
-    window.open_at_start(MINI_ARGUMENT in sys.argv[1:])
+    window.attach_instance(instance)
+    window.open_at_start(mini_requested)
     return app.exec()
 
 
