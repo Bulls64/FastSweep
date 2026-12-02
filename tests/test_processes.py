@@ -386,8 +386,9 @@ class BackgroundTests(unittest.TestCase):
 
     def test_limit(self):
         self.assertEqual(len(self.report(include_system=True, limit=3).top), 3)
-        for pid in range(1000, 1020):
+        for pid in range(1000, 1000 + processes.BACKGROUND_LIMIT + 5):
             self.system.add_process(pid, rf"C:\Bg\app{pid}.exe", memory=pid)
+        self.assertEqual(processes.BACKGROUND_LIMIT, 20)
         self.assertEqual(len(self.report().top), processes.BACKGROUND_LIMIT)
 
     def test_same_executable_without_a_parent_window_is_listed(self):

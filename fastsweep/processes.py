@@ -194,7 +194,7 @@ def open_applications() -> tuple[list[Target], int]:
 # Entrées du noyau et du gestionnaire de mémoire : partie de Windows, sans fichier exécutable.
 # Kernel and memory manager entries: part of Windows, no executable file.
 SYSTEM_IMAGE_NAMES = frozenset({"", "system", "secure system", "registry", "memory compression", "memcompression"})
-BACKGROUND_LIMIT = 10
+BACKGROUND_LIMIT = 20
 
 
 @dataclass(frozen=True)
