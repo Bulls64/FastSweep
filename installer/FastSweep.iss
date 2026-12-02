@@ -1,4 +1,4 @@
-; Installateur de FastSweep (Inno Setup 6.3 ou plus récent, Inno Setup 7 compris).
+﻿; Installateur de FastSweep (Inno Setup 6.3 ou plus récent, Inno Setup 7 compris).
 ; FastSweep installer (Inno Setup 6.3 or newer, Inno Setup 7 included).
 ;
 ; L'utilisateur choisit pendant l'installation : pour tous les utilisateurs (Program Files, droits administrateur)
