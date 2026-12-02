@@ -62,6 +62,7 @@ from .open_apps_page import (
     error_text,
 )
 from .background_page import BackgroundPage
+from .mini import SETTING_BETA, SETTING_MINI, MiniMode, mini_enabled
 from .palette import CommandPalette, PaletteHotkey
 from .restore_page import RestorePointsPage
 from .system import is_admin, is_windows, relaunch_as_admin
@@ -105,6 +106,7 @@ MAXIMIZED_TOP_INSET = 8
 SETTING_COMPACT = "compact"
 NORMAL_SIZE, NORMAL_MINIMUM = QSize(1160, 760), QSize(950, 650)
 COMPACT_SIZE, COMPACT_MINIMUM = QSize(820, 560), QSize(640, 440)
+MINI_BUTTON_HEIGHT = 40  # le bouton « Mode mini » du volet agrandit la hauteur minimale / the sidebar's "Mini mode" button adds to the minimum height
 SIDEBAR_WIDTH, SIDEBAR_COMPACT_WIDTH = 248, 56
 ROW_HEIGHT, COMPACT_ROW_HEIGHT = 48, 32
 
@@ -195,12 +197,16 @@ class MainWindow(QMainWindow):
         # Decided before the native window exists (transparent background for Acrylic).
         self._translucent = prepare_translucency(self)
         self._backdrop_checked = False
-        self.setMinimumSize(COMPACT_MINIMUM if self.compact else NORMAL_MINIMUM)
+        self.update_minimum_size()
         self.resize(COMPACT_SIZE if self.compact else NORMAL_SIZE)
         self.palette_hotkey = PaletteHotkey(self)  # Win+Maj+U, enregistré au premier affichage / registered on first show
+        self._quitting = False  # « Quitter » du mode mini : fermer pour de bon / mini mode's "Quit": close for good
         self.build_ui()
         if self.compact:
             self.apply_compact()
+        # Mode mini (bêta) : icône dans la zone de notification. / Mini mode (beta): notification-area icon.
+        self.mini = MiniMode(self)
+        self.apply_mini_mode()
         self.apply_theme()
         self.load_apps()
 
@@ -294,8 +300,11 @@ class MainWindow(QMainWindow):
         # Search palette (Ctrl+K) and compact mode (Ctrl+Shift+M): at the bottom of the sidebar, the top bar is unchanged.
         self.palette_btn = NavButton()
         self.compact_btn = NavButton()
+        self.mini_btn = NavButton()  # mode mini (bêta), visible s'il est actif / mini mode (beta), shown when active
+        self.mini_btn.hide()
         for button, slot in ((self.restore_backup_btn, self.restore_backup), (self.history_btn, self.show_history),
-                             (self.palette_btn, self.show_palette), (self.compact_btn, self.toggle_compact)):
+                             (self.palette_btn, self.show_palette), (self.compact_btn, self.toggle_compact),
+                             (self.mini_btn, self.enter_mini_mode)):
             button.setCheckable(False)  # actions, pas des pages / actions, not pages
             button.clicked.connect(slot)
             side.addWidget(button)
@@ -473,9 +482,11 @@ class MainWindow(QMainWindow):
         self.label_button(self.elevate_btn, self.t("elevate"))
         self.label_button(self.palette_btn, self.t("settings_palette"))
         self.label_button(self.compact_btn, self.t("settings_compact"))
+        self.label_button(self.mini_btn, self.t("mini_mode"))
         # Infobulle avec le raccourci, dans les deux modes. / Tooltip with the shortcut, in both modes.
         self.palette_btn.setToolTip(self.t("palette_open"))
         self.compact_btn.setToolTip(self.t("compact_off" if self.compact else "compact_on"))
+        self.mini_btn.setToolTip(self.t("mini_enter"))
         self.elevate_btn.setVisible(not admin)
         self.table.setAccessibleName(self.t("all"))
         self.table.setAccessibleDescription(self.t("multi_select_hint"))
@@ -491,6 +502,8 @@ class MainWindow(QMainWindow):
         self.settings_page.update_copy()
         if self.palette is not None:
             self.palette.update_copy()
+        if hasattr(self, "mini"):
+            self.mini.update_copy()
 
     def label_button(self, button: QPushButton, text: str) -> None:
         """Libellé d'un bouton ; en mode compact, icône seule avec le texte en infobulle.
@@ -523,8 +536,11 @@ class MainWindow(QMainWindow):
         self.sidebar_toggle.setIcon(glyph_icon("menu", c["text"], size=18))
         self.compact_btn.setIcon(glyph_icon("expand" if self.compact else "compact", c["text"]))
         self.palette_btn.setIcon(glyph_icon("palette", c["text"]))
+        self.mini_btn.setIcon(glyph_icon("mini", c["text"]))
         if self.palette is not None:
             self.palette.set_theme(self.dark)
+        if hasattr(self, "mini"):
+            self.mini.set_theme(self.dark)
         self.brand_mark.setPixmap(bolt_pixmap(c["onAccent"], 30))
         self.uninstall_btn.setIcon(glyph_icon("trash", c["onAccent"]))
         self.search.set_theme(self.dark)
@@ -629,7 +645,7 @@ class MainWindow(QMainWindow):
         Lays the window out according to ``self.compact``: sidebar, margins, rows, place of the action buttons.
         """
         compact = self.compact
-        self.setMinimumSize(COMPACT_MINIMUM if compact else NORMAL_MINIMUM)
+        self.update_minimum_size()
         # Volet réduit aux icônes ; les textes restent en infobulle (label_button). / Icon-only sidebar; texts stay as tooltips.
         self.sidebar.setFixedWidth(SIDEBAR_COMPACT_WIDTH if compact else SIDEBAR_WIDTH)
         self.side_layout.setContentsMargins(8, 12 if compact else 16, 8, 8 if compact else 12)
@@ -922,7 +938,65 @@ class MainWindow(QMainWindow):
         self.uninstall_btn.setEnabled(not self._busy and bool(self.checked_apps() or self.selected_apps()))
         self.scan_btn.setEnabled(not self._busy and self.selected is not None and self.selected.source == "classic")
 
+    # --- Mode mini (bêta) / Mini mode (beta) ---------------------------------------------------------
+
+    def apply_mini_mode(self) -> None:
+        """Active ou coupe le mode mini selon les réglages (fonctionnalités bêta + mode mini).
+
+        Turns mini mode on or off according to the settings (beta features + mini mode).
+        """
+        self.mini.set_enabled(mini_enabled(self.settings))
+        self.mini_btn.setVisible(self.mini.active)
+        self.update_minimum_size()
+
+    def update_minimum_size(self) -> None:
+        """Taille minimale du mode courant, plus la place du bouton « Mode mini » s'il est affiché (sinon le volet
+        écraserait son en-tête).
+
+        Minimum size of the current mode, plus room for the "Mini mode" button when shown (otherwise the sidebar
+        would squeeze its header).
+        """
+        minimum = QSize(COMPACT_MINIMUM if self.compact else NORMAL_MINIMUM)
+        if hasattr(self, "mini_btn") and not self.mini_btn.isHidden():
+            minimum.setHeight(minimum.height() + MINI_BUTTON_HEIGHT)
+        self.setMinimumSize(minimum)
+
+    def set_beta_features(self, enabled: bool) -> None:
+        self.settings.setValue(SETTING_BETA, enabled)
+        self.apply_mini_mode()
+
+    def set_mini_mode(self, enabled: bool) -> None:
+        self.settings.setValue(SETTING_MINI, enabled)
+        self.apply_mini_mode()
+
+    def enter_mini_mode(self) -> None:
+        """Range la fenêtre et ouvre le panneau du mode mini. / Puts the window away and opens the mini mode panel."""
+        if not self.mini.active:
+            return
+        self.hide()
+        if self.palette is not None:
+            self.palette.hide()
+        self.mini.show_panel()
+
+    def quit_app(self) -> None:
+        """« Quitter » du menu de l'icône : ferme vraiment FastSweep. / The icon menu's "Quit": really closes FastSweep."""
+        self._quitting = True
+        if self.close():
+            QApplication.quit()
+        else:  # une opération est en cours : la fenêtre l'a dit / a task is running: the window said so
+            self._quitting = False
+            self.bring_to_front()
+
     def closeEvent(self, event) -> None:
+        if self.mini.active and not self._quitting:
+            # Mode mini : la fenêtre se range dans la zone de notification, FastSweep continue.
+            # Mini mode: the window goes to the notification area, FastSweep keeps running.
+            event.ignore()
+            self.hide()
+            if self.palette is not None:
+                self.palette.hide()
+            self.mini.window_hidden()
+            return
         if any(worker.isRunning() for worker in self._workers):
             MessageBox.information(self, APP_NAME, self.t("wait_to_close"))
             event.ignore()
@@ -936,6 +1010,7 @@ class MainWindow(QMainWindow):
         self.palette_hotkey.unregister()
         if self.palette is not None:
             self.palette.close()
+        self.mini.close()
         event.accept()
 
     def drop_update_task(self) -> None:

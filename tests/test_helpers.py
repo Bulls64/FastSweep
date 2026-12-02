@@ -18,10 +18,10 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtWidgets import QApplication, QLabel, QToolButton
 from PySide6.QtTest import QTest
 from fastsweep import backdrop, cleanup, dialogs, glyphs, history, i18n, icons, inventory, models, system, theme, uninstall, widgets, workers
-from fastsweep import about, background_page, open_apps_page, palette, processes, restore_page, restore_points, signing, table_page, update_ui, updater
+from fastsweep import about, background_page, mini, open_apps_page, palette, processes, restore_page, restore_points, signing, table_page, update_ui, updater
 from fastsweep import window as main_window
 from fake_windows import FakeSystem
 
@@ -1615,6 +1615,136 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(pal.empty_label.text(), window.t("pal_empty"))
         QTest.keyClick(pal.input, Qt.Key.Key_Escape)
         self.assertFalse(pal.isVisible())
+
+    # --- Mode mini (bêta) / Mini mode (beta) ---------------------------------------------------------
+
+    def mini_window(self, count: int = 7):
+        self.without_real_processes()
+        patcher = patch.object(mini, "is_windows", return_value=False)  # pas de lecture réelle / no real read
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        window = self.checkbox_window()
+        self.addCleanup(window.close)
+        window.mini.show_panel()
+        panel = window.mini.panel
+        self.addCleanup(panel.hide)
+        targets = [processes.Target(pid=100 + n, created=n, exe_path=rf"C:\Apps\app{n}.exe", titles=[f"App {n}"],
+                                    description=f"App {n}", memory=(n + 1) * 1024 * 1024) for n in range(count)]
+        panel.targets_loaded((targets, 0))
+        return window, panel, targets
+
+    @staticmethod
+    def mini_names(panel):
+        return [row.findChildren(QLabel)[1].text() for row in panel.rows]
+
+    def test_mini_mode_needs_the_beta_features(self):
+        window = self.checkbox_window()
+        self.addCleanup(window.close)
+        self.assertFalse(mini.mini_enabled(window.settings))  # bêta désactivée par défaut / beta off by default
+        self.assertFalse(window.mini.active)
+        self.assertTrue(window.mini_btn.isHidden())
+        page = window.settings_page
+        self.assertFalse(page.beta_check.isChecked())
+        self.assertFalse(page.mini_check.isEnabled())
+        self.assertIn(window.t("beta_badge"), page.mini_row[0].text())
+        from fastsweep import settings_page
+        with patch.object(mini, "tray_available", return_value=True), \
+                patch.object(settings_page, "tray_available", return_value=True):
+            page.beta_check.setChecked(True)
+            self.addCleanup(window.mini.set_enabled, False)
+            self.assertTrue(window.settings.value(mini.SETTING_BETA, type=bool))
+            self.assertTrue(window.mini.active)  # le mode mini suit (coché par défaut) / mini mode follows (on by default)
+            self.assertFalse(window.mini_btn.isHidden())
+            self.assertTrue(page.mini_check.isEnabled())
+            page.mini_check.setChecked(False)
+            self.assertFalse(window.mini.active)
+            page.mini_check.setChecked(True)
+            page.beta_check.setChecked(False)
+            self.assertFalse(window.mini.active)
+            self.assertTrue(window.mini_btn.isHidden())
+
+    def test_mini_panel_lists_the_five_heaviest_open_apps(self):
+        window, panel, targets = self.mini_window()
+        self.assertTrue(panel.isVisible())
+        self.assertEqual(self.mini_names(panel), ["App 6", "App 5", "App 4", "App 3", "App 2"])
+        self.assertEqual(panel.more_label.text(), window.t("mini_more_many").format(count=2))
+        self.assertEqual(panel.close_all_btn.text(), window.t("mini_close_all").format(count=7))
+        self.assertIn("7 ·", panel.summary_label.text())
+        self.assertEqual(panel.beta_badge.text(), window.t("beta_badge"))
+        panel.targets_loaded((targets[:1], 0))
+        self.assertTrue(panel.more_label.isHidden())
+        panel.targets_loaded(([], 0))
+        self.assertEqual(panel.summary_label.text(), window.t("mini_none"))
+        self.assertFalse(panel.close_all_btn.isEnabled())
+
+    def test_mini_panel_closes_through_the_open_applications_page(self):
+        window, panel, targets = self.mini_window()
+        with patch.object(window.open_page, "close_targets") as close:
+            panel.rows[0].findChild(QToolButton, "miniRowButton").click()
+            close.assert_called_once_with([targets[6]], False)
+            panel.close_all_btn.click()
+            self.assertEqual(close.call_args.args[0], sorted(targets, key=lambda t: t.memory, reverse=True))
+            self.assertTrue(close.call_args.args[1])  # « tout fermer » : confirmation dédiée / "close all": its own confirmation
+
+    def test_mini_panel_search_uninstalls_installed_apps(self):
+        window, panel, _ = self.mini_window()
+        QTest.keyClicks(panel.search, "cha")
+        self.assertEqual(self.mini_names(panel), ["Charlie"])
+        self.assertEqual(panel.section_label.text(), window.t("mini_installed"))
+        self.assertTrue(panel.close_all_btn.isHidden())
+        with patch.object(window, "uninstall_selected") as uninstall:
+            QTest.keyClick(panel.search, Qt.Key.Key_Return)
+        uninstall.assert_called_once()
+        self.assertEqual(uninstall.call_args.args[0].name, "Charlie")  # la désinstallation habituelle / the usual uninstall
+        panel.search.setText("zzz")
+        self.assertEqual(panel.summary_label.text(), window.t("mini_no_result"))
+        QTest.keyClick(panel.search, Qt.Key.Key_Escape)
+        self.assertEqual(panel.search.text(), "")  # Échap efface d'abord / Escape clears first
+        self.assertTrue(panel.isVisible())
+
+    def test_mini_panel_shortcuts(self):
+        window, panel, _ = self.mini_window()
+        with patch.object(window.open_page, "restart_explorer") as explorer:
+            panel.tiles["explorer"].click()
+        explorer.assert_called_once()
+        self.assertFalse(panel.isVisible())
+        with patch.object(window.restore_page, "create_point") as create:
+            panel.hidden_at = 0
+            window.mini.show_panel()
+            panel.tiles["restore"].click()
+        create.assert_called_once()
+        self.assertEqual(window.active_page, "restore")
+        with patch.object(window, "show_history") as history_dialog:
+            window.mini.show_panel()
+            panel.tiles["history"].click()
+        history_dialog.assert_called_once()
+        window.mini.show_panel()
+        panel.settings_btn.click()
+        self.assertEqual(window.active_page, "settings")
+
+    def test_closing_the_window_in_mini_mode_keeps_fastsweep_running(self):
+        window, panel, _ = self.mini_window()
+        window.settings.setValue(mini.SETTING_BETA, True)
+        with patch.object(mini, "tray_available", return_value=True):
+            window.apply_mini_mode()
+        self.addCleanup(window.mini.set_enabled, False)
+        window.show()
+        self.assertFalse(QApplication.quitOnLastWindowClosed())
+        with patch.object(window.mini, "window_hidden") as hint:
+            self.assertFalse(window.close())  # rangée, pas fermée / put away, not closed
+        hint.assert_called_once()
+        self.assertFalse(window.isVisible())
+        window.show()
+        panel.hide()
+        panel.hidden_at = 0
+        window.mini_btn.click()  # « Mode mini » : fenêtre rangée, panneau ouvert / window away, panel open
+        self.assertFalse(window.isVisible())
+        self.assertTrue(panel.isVisible())
+        with patch.object(main_window.QApplication, "quit") as quit_app:
+            window.quit_app()
+        quit_app.assert_called_once()
+        window.mini.set_enabled(False)
+        self.assertTrue(QApplication.quitOnLastWindowClosed())
 
     def test_palette_enter_uninstalls_through_the_main_window(self):
         window, pal, _ = self.palette_window()

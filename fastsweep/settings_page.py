@@ -6,6 +6,8 @@ updates and "About".
 """
 from __future__ import annotations
 
+import html
+
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -30,8 +32,9 @@ from .open_apps_page import (
     SETTING_CLOSE_TIMEOUT,
     close_setting,
 )
+from .mini import SETTING_BETA, SETTING_MINI, tray_available
 from .palette import SETTING_PALETTE_HOTKEY
-from .theme import DEFAULT_OPACITY
+from .theme import DEFAULT_OPACITY, colors
 from .update_ui import SETTING_AUTO_CHECK, SETTING_AUTO_INSTALL, SETTING_WHATS_NEW, store_update_options
 
 SETTING_OPACITY = "background_opacity"
@@ -158,6 +161,16 @@ class SettingsPage(QWidget):
         self.whats_new_auto.toggled.connect(lambda checked: self.host.settings.setValue(SETTING_WHATS_NEW, checked))
         self.add_checks(updates, self.whats_new_auto)
 
+        # Fonctionnalités bêta : en test, désactivées par défaut. / Beta features: being tested, off by default.
+        self.beta_label = self.section(layout)
+        beta = self.card(layout)
+        self.beta_check = QCheckBox()
+        self.beta_check.toggled.connect(self.save_beta)
+        self.beta_row = self.row(beta, self.beta_check)
+        self.mini_check = QCheckBox()
+        self.mini_check.toggled.connect(lambda checked: self.host.set_mini_mode(checked))
+        self.mini_row = self.row(beta, self.mini_check)
+
         self.about_label = self.section(layout)
         about = self.card(layout)
         self.about = AboutSection(self.host)
@@ -239,7 +252,9 @@ class SettingsPage(QWidget):
                               (self.close_confirm, close_setting(settings, SETTING_CLOSE_CONFIRM)),
                               (self.close_before_uninstall, close_setting(settings, SETTING_CLOSE_BEFORE_UNINSTALL)),
                               (self.compact_check, self.host.compact),
-                              (self.palette_hotkey_check, settings.value(SETTING_PALETTE_HOTKEY, True, type=bool))):
+                              (self.palette_hotkey_check, settings.value(SETTING_PALETTE_HOTKEY, True, type=bool)),
+                              (self.beta_check, settings.value(SETTING_BETA, False, type=bool)),
+                              (self.mini_check, settings.value(SETTING_MINI, True, type=bool))):
             blocked = widget.blockSignals(True)
             if isinstance(widget, QComboBox):
                 widget.setCurrentIndex(value)
@@ -258,6 +273,26 @@ class SettingsPage(QWidget):
         hotkey = getattr(self.host, "palette_hotkey", None)
         failed = hotkey is not None and hotkey.failed
         self.palette_hotkey_row[1].setText(self.t("settings_palette_hotkey_taken" if failed else "settings_palette_hotkey_desc"))
+
+    def save_beta(self, checked: bool) -> None:
+        self.host.set_beta_features(checked)
+        self.refresh_beta_state()
+
+    def refresh_beta_state(self) -> None:
+        """Le mode mini porte l'étiquette BÊTA et n'est réglable qu'avec les fonctionnalités bêta ; sans zone de
+        notification, il dit pourquoi il est grisé.
+
+        Mini mode carries the BETA label and can only be set with the beta features on; without a notification
+        area, it says why it is greyed out.
+        """
+        c = colors(self.host.dark)
+        badge = (f' <span style="background:{c["accent"]}; color:{c["onAccent"]}; font-size:9px; font-weight:700;">'
+                 f'&nbsp;{self.t("beta_badge")}&nbsp;</span>')
+        self.mini_row[0].setTextFormat(Qt.TextFormat.RichText)  # texte de FastSweep, jamais un nom venu d'ailleurs / FastSweep's own text
+        self.mini_row[0].setText(html.escape(self.t("mini_mode")) + badge)
+        available = tray_available()
+        self.mini_check.setEnabled(self.beta_check.isChecked() and available)
+        self.mini_row[1].setText(self.t("settings_mini_desc" if available else "settings_mini_unavailable"))
 
     def save_palette_hotkey(self, checked: bool) -> None:
         self.host.palette_hotkey.set_enabled(checked)
@@ -283,6 +318,9 @@ class SettingsPage(QWidget):
         self.appearance_label.setText(self.t("settings_appearance"))
         self.updates_label.setText(self.t("settings_updates"))
         self.about_label.setText(self.t("about"))
+        self.beta_label.setText(self.t("settings_beta"))
+        self.beta_check.setAccessibleName(self.t("settings_beta_enable"))
+        self.mini_check.setAccessibleName(self.t("mini_mode"))
         self.open_apps_label.setText(self.t("settings_open_apps"))
         self.palette_label.setText(self.t("settings_palette"))
         self.compact_check.setAccessibleName(self.t("settings_compact"))
@@ -294,7 +332,9 @@ class SettingsPage(QWidget):
                 (self.close_mode_row, "settings_close_mode", "settings_close_mode_desc"),
                 (self.close_timeout_row, "settings_close_timeout", "settings_close_timeout_desc"),
                 (self.compact_row, "settings_compact", "settings_compact_desc"),
-                (self.palette_hotkey_row, "settings_palette_hotkey", "settings_palette_hotkey_desc")):
+                (self.palette_hotkey_row, "settings_palette_hotkey", "settings_palette_hotkey_desc"),
+                (self.beta_row, "settings_beta_enable", "settings_beta_desc"),
+                (self.mini_row, "mini_mode", "settings_mini_desc")):
             title.setText(self.t(title_key))
             description.setText(self.t(description_key))
         self.opacity_row[0].setText(self.t("settings_opacity"))
@@ -322,6 +362,7 @@ class SettingsPage(QWidget):
         self.whats_new_auto.setText(self.t("whats_new_auto"))
         self.refresh_opacity_state()
         self.refresh_palette_state()
+        self.refresh_beta_state()
         self.refresh_update_status()
         self.about.update_copy()
 
