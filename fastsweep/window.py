@@ -62,7 +62,7 @@ from .open_apps_page import (
     error_text,
 )
 from .background_page import BackgroundPage
-from .mini import SETTING_BETA, SETTING_MINI, MiniMode, mini_enabled
+from .mini import SETTING_BETA, SETTING_MINI, SETTING_MINI_AT_START, MiniMode, create_desktop_shortcut, mini_enabled
 from .palette import CommandPalette, PaletteHotkey
 from .restore_page import RestorePointsPage
 from .system import is_admin, is_windows, relaunch_as_admin
@@ -200,6 +200,7 @@ class MainWindow(QMainWindow):
         self.update_minimum_size()
         self.resize(COMPACT_SIZE if self.compact else NORMAL_SIZE)
         self.palette_hotkey = PaletteHotkey(self)  # Win+Maj+U, enregistré au premier affichage / registered on first show
+        self._startup_done = False
         self._quitting = False  # « Quitter » du mode mini : fermer pour de bon / mini mode's "Quit": close for good
         self.build_ui()
         if self.compact:
@@ -576,9 +577,7 @@ class MainWindow(QMainWindow):
         if self._backdrop_checked:
             return
         self._backdrop_checked = True
-        self.palette_hotkey.register()  # la fenêtre native existe maintenant / the native window exists now
-        if self.check_updates:
-            QTimer.singleShot(STARTUP_UPDATE_DELAY_MS, self.startup_update_check)
+        self.run_startup_tasks()
         # Acrylic au premier affichage (on voit, flouté, ce qui est derrière la fenêtre) ; si Windows le refuse, thème opaque.
         # Acrylic on first show (what lies behind the window shows through, blurred); if Windows refuses it, opaque theme.
         if self._translucent and not apply_backdrop(self, ACRYLIC, self.dark):
@@ -586,6 +585,33 @@ class MainWindow(QMainWindow):
             self.setStyleSheet(theme_stylesheet(self.dark, False))
             self.settings_page.refresh_opacity_state()  # le curseur n'a alors plus d'effet / the slider then has no effect
         set_dark_title_bar(self, self.dark)
+
+    def run_startup_tasks(self) -> None:
+        """Une fois par lancement, fenêtre affichée ou non (démarrage en mode mini) : raccourci global de la palette
+        et recherche de mise à jour.
+
+        Once per launch, window shown or not (start in mini mode): the palette's global shortcut and the update check.
+        """
+        if self._startup_done:
+            return
+        self._startup_done = True
+        self.palette_hotkey.register()  # winId() crée la fenêtre native au besoin / winId() creates the native window if needed
+        if self.check_updates:
+            QTimer.singleShot(STARTUP_UPDATE_DELAY_MS, self.startup_update_check)
+
+    def open_at_start(self, mini_requested: bool = False) -> None:
+        """Premier affichage : le panneau du mode mini (raccourci « Mode mini » ou réglage « Démarrer en mode mini »)
+        s'il est actif, sinon la fenêtre.
+
+        First display: the mini mode panel (the "Mini mode" shortcut or the "Start in mini mode" setting) when it is
+        on, otherwise the window.
+        """
+        wanted = mini_requested or self.settings.value(SETTING_MINI_AT_START, False, type=bool)
+        if wanted and self.mini.active:
+            self.run_startup_tasks()
+            self.mini.show_panel()
+        else:
+            self.show()
 
     def toggle_theme(self) -> None:
         self.dark = not self.dark
@@ -968,6 +994,21 @@ class MainWindow(QMainWindow):
     def set_mini_mode(self, enabled: bool) -> None:
         self.settings.setValue(SETTING_MINI, enabled)
         self.apply_mini_mode()
+
+    def set_mini_at_start(self, enabled: bool) -> None:
+        self.settings.setValue(SETTING_MINI_AT_START, enabled)
+
+    def create_mini_shortcut(self) -> None:
+        """Raccourci « FastSweep (mode mini) » sur le bureau : il ouvre FastSweep directement en mode mini.
+
+        "FastSweep (mini mode)" desktop shortcut: it opens FastSweep straight in mini mode.
+        """
+        name, description = self.t("mini_shortcut_name"), self.t("mini_shortcut_description")
+        self.run_background(lambda: create_desktop_shortcut(name, description),
+                            lambda path: MessageBox.information(self, self.t("mini_mode"),
+                                                                self.t("mini_shortcut_done").format(path=path)),
+                            lambda error: MessageBox.warning(self, self.t("mini_mode"),
+                                                             self.t("mini_shortcut_failed").format(error=error.strip()[:400])))
 
     def enter_mini_mode(self) -> None:
         """Range la fenêtre et ouvre le panneau du mode mini. / Puts the window away and opens the mini mode panel."""

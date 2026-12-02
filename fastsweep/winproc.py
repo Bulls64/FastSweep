@@ -387,6 +387,11 @@ def start_unelevated(exe_path: str) -> None:
     subprocess.Popen([explorer_path(), exe_path], close_fds=True)  # noqa: S603 - chemin système fixe / fixed system path
 
 
+def current_pid() -> int:
+    """PID de FastSweep (passe par ici pour que les tests le fixent). / FastSweep's PID (goes through here so tests can fix it)."""
+    return os.getpid()
+
+
 def session_of(pid: int) -> int | None:
     """Session Windows d'un processus, None si elle est illisible. / Windows session of a process, None if unreadable."""
     session = wintypes.DWORD(0)

@@ -32,7 +32,7 @@ from .open_apps_page import (
     SETTING_CLOSE_TIMEOUT,
     close_setting,
 )
-from .mini import SETTING_BETA, SETTING_MINI, tray_available
+from .mini import SETTING_BETA, SETTING_MINI, SETTING_MINI_AT_START, tray_available
 from .palette import SETTING_PALETTE_HOTKEY
 from .theme import DEFAULT_OPACITY, colors
 from .update_ui import SETTING_AUTO_CHECK, SETTING_AUTO_INSTALL, SETTING_WHATS_NEW, store_update_options
@@ -168,8 +168,14 @@ class SettingsPage(QWidget):
         self.beta_check.toggled.connect(self.save_beta)
         self.beta_row = self.row(beta, self.beta_check)
         self.mini_check = QCheckBox()
-        self.mini_check.toggled.connect(lambda checked: self.host.set_mini_mode(checked))
+        self.mini_check.toggled.connect(self.save_mini)
         self.mini_row = self.row(beta, self.mini_check)
+        self.mini_start_check = QCheckBox()
+        self.mini_start_check.toggled.connect(lambda checked: self.host.set_mini_at_start(checked))
+        self.mini_start_row = self.row(beta, self.mini_start_check)
+        self.mini_shortcut_btn = QPushButton()
+        self.mini_shortcut_btn.clicked.connect(lambda: self.host.create_mini_shortcut())
+        self.mini_shortcut_row = self.row(beta, self.mini_shortcut_btn)
 
         self.about_label = self.section(layout)
         about = self.card(layout)
@@ -254,7 +260,8 @@ class SettingsPage(QWidget):
                               (self.compact_check, self.host.compact),
                               (self.palette_hotkey_check, settings.value(SETTING_PALETTE_HOTKEY, True, type=bool)),
                               (self.beta_check, settings.value(SETTING_BETA, False, type=bool)),
-                              (self.mini_check, settings.value(SETTING_MINI, True, type=bool))):
+                              (self.mini_check, settings.value(SETTING_MINI, True, type=bool)),
+                              (self.mini_start_check, settings.value(SETTING_MINI_AT_START, False, type=bool))):
             blocked = widget.blockSignals(True)
             if isinstance(widget, QComboBox):
                 widget.setCurrentIndex(value)
@@ -278,6 +285,10 @@ class SettingsPage(QWidget):
         self.host.set_beta_features(checked)
         self.refresh_beta_state()
 
+    def save_mini(self, checked: bool) -> None:
+        self.host.set_mini_mode(checked)
+        self.refresh_beta_state()
+
     def refresh_beta_state(self) -> None:
         """Le mode mini porte l'étiquette BÊTA et n'est réglable qu'avec les fonctionnalités bêta ; sans zone de
         notification, il dit pourquoi il est grisé.
@@ -293,6 +304,10 @@ class SettingsPage(QWidget):
         available = tray_available()
         self.mini_check.setEnabled(self.beta_check.isChecked() and available)
         self.mini_row[1].setText(self.t("settings_mini_desc" if available else "settings_mini_unavailable"))
+        # Démarrage et raccourci : seulement avec le mode mini actif. / Start and shortcut: only with mini mode on.
+        mini_on = self.mini_check.isEnabled() and self.mini_check.isChecked()
+        for widget in (self.mini_start_check, self.mini_shortcut_btn):
+            widget.setEnabled(mini_on)
 
     def save_palette_hotkey(self, checked: bool) -> None:
         self.host.palette_hotkey.set_enabled(checked)
@@ -321,6 +336,8 @@ class SettingsPage(QWidget):
         self.beta_label.setText(self.t("settings_beta"))
         self.beta_check.setAccessibleName(self.t("settings_beta_enable"))
         self.mini_check.setAccessibleName(self.t("mini_mode"))
+        self.mini_start_check.setAccessibleName(self.t("settings_mini_start"))
+        self.mini_shortcut_btn.setText(self.t("settings_mini_shortcut_btn"))
         self.open_apps_label.setText(self.t("settings_open_apps"))
         self.palette_label.setText(self.t("settings_palette"))
         self.compact_check.setAccessibleName(self.t("settings_compact"))
@@ -334,7 +351,9 @@ class SettingsPage(QWidget):
                 (self.compact_row, "settings_compact", "settings_compact_desc"),
                 (self.palette_hotkey_row, "settings_palette_hotkey", "settings_palette_hotkey_desc"),
                 (self.beta_row, "settings_beta_enable", "settings_beta_desc"),
-                (self.mini_row, "mini_mode", "settings_mini_desc")):
+                (self.mini_row, "mini_mode", "settings_mini_desc"),
+                (self.mini_start_row, "settings_mini_start", "settings_mini_start_desc"),
+                (self.mini_shortcut_row, "settings_mini_shortcut", "settings_mini_shortcut_desc")):
             title.setText(self.t(title_key))
             description.setText(self.t(description_key))
         self.opacity_row[0].setText(self.t("settings_opacity"))

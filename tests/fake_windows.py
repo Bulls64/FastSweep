@@ -14,6 +14,11 @@ class FakeWinError(OSError):
         self.winerror = code
 
 
+# PID de FastSweep dans le faux Windows : jamais celui d'un faux processus, quel que soit le vrai PID des tests.
+# FastSweep's PID in the fake Windows: never a fake process's, whatever the tests' real PID.
+FAKE_PID = 4_242_424
+
+
 class FakeSystem:
     def __init__(self):
         self.processes = {}
@@ -111,6 +116,7 @@ class FakeSystem:
             for pid, p in system.processes.items() if p["alive"]]
         mod.file_description = lambda path: system.descriptions.get(path, "")
         mod.is_admin = lambda: system.admin
+        mod.current_pid = lambda: FAKE_PID
 
         def start(kind, *args):
             if system.start_error:

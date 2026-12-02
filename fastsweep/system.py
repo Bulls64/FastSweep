@@ -196,6 +196,21 @@ def run_hidden(args: list[str], timeout: float) -> subprocess.CompletedProcess:
 POWERSHELL_UTF8 = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n"
 
 
+# PowerShell lit aussi les apostrophes typographiques comme des délimiteurs : toutes sont doublées.
+# PowerShell also reads typographic apostrophes as delimiters: all of them are doubled.
+_PS_QUOTES = "'\u2018\u2019\u201a\u201b"
+
+
+def ps_literal(value: str) -> str:
+    """Chaîne PowerShell entre apostrophes, sûre quel que soit son contenu (les apostrophes internes, droites ou
+    typographiques, sont doublées).
+
+    Single-quoted PowerShell string, safe whatever it contains (inner apostrophes, straight or typographic, are
+    doubled).
+    """
+    return "'" + "".join(char * 2 if char in _PS_QUOTES else char for char in value) + "'"
+
+
 def run_powershell(script: str, timeout: float) -> subprocess.CompletedProcess:
     return run_hidden(
         [system_tool("WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", POWERSHELL_UTF8 + script],

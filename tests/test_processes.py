@@ -11,9 +11,9 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fastsweep import processes  # noqa: E402
-from fake_windows import FakeSystem  # noqa: E402
+from fake_windows import FAKE_PID, FakeSystem  # noqa: E402
 
-ME = os.getpid()
+ME = FAKE_PID  # FastSweep dans le faux Windows / FastSweep in the fake Windows
 
 
 class FakeClock:

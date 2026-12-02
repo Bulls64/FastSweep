@@ -13,6 +13,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -23,7 +24,7 @@ from PySide6.QtTest import QTest
 from fastsweep import backdrop, cleanup, dialogs, glyphs, history, i18n, icons, inventory, models, system, theme, uninstall, widgets, workers
 from fastsweep import about, background_page, mini, open_apps_page, palette, processes, restore_page, restore_points, signing, table_page, update_ui, updater
 from fastsweep import window as main_window
-from fake_windows import FakeSystem
+from fake_windows import FAKE_PID, FakeSystem
 
 
 def windows_patch(value: bool, *modules):
@@ -1317,14 +1318,14 @@ class HelperTests(unittest.TestCase):
         Fake Windows: Notepad, an editor that refuses to close, File Explorer and FastSweep itself.
         """
         system = FakeSystem()
-        system.add_process(os.getpid(), r"C:\Tools\FastSweep.exe")
+        system.add_process(FAKE_PID, r"C:\Tools\FastSweep.exe")
         system.add_process(10, r"C:\Windows\explorer.exe", created=10)
         system.add_process(100, r"C:\Windows\notepad.exe", created=111, memory=5 * 1024 * 1024)
         system.add_process(200, r"C:\Program Files\Bravo\bravo.exe", created=222, exits_on_close=False)
         system.add_window(1, 10, "Program Manager")
         system.add_window(2, 100, "notes.txt - Bloc-notes")
         system.add_window(3, 200, "Bravo Editor")
-        system.add_window(4, os.getpid(), "FastSweep")
+        system.add_window(4, FAKE_PID, "FastSweep")
         system.descriptions[r"C:\Windows\notepad.exe"] = "Bloc-notes"
         return system
 
@@ -1721,6 +1722,70 @@ class HelperTests(unittest.TestCase):
         window.mini.show_panel()
         panel.settings_btn.click()
         self.assertEqual(window.active_page, "settings")
+
+    def test_powershell_strings_double_every_kind_of_apostrophe(self):
+        # PowerShell ferme aussi une chaîne sur ’ ‘ ‚ ‛ : toutes doublées. / PowerShell also ends a string on ’ ‘ ‚ ‛: all doubled.
+        self.assertEqual(system.ps_literal("Chris’s 'PC'"), "'Chris’’s " + "''PC''" + "'")
+        self.assertEqual(system.ps_literal("a\u2018b\u201ac\u201bd"), "'a\u2018\u2018b\u201a\u201ac\u201b\u201bd'")
+
+    def test_mini_shortcut_starts_fastsweep_in_mini_mode(self):
+        with patch.object(mini.sys, "frozen", True, create=True), \
+                patch.object(mini.sys, "executable", r"C:\Program Files\FastSweep\FastSweep.exe"):
+            program, arguments, folder, icon = mini.launch_target()
+            script = mini.shortcut_script("FastSweep (mode mini)", "Ouvre FastSweep en mode mini")
+        self.assertEqual((program, arguments), (r"C:\Program Files\FastSweep\FastSweep.exe", "--mini"))
+        self.assertEqual(folder, r"C:\Program Files\FastSweep")
+        self.assertEqual(icon, r"C:\Program Files\FastSweep\FastSweep.exe,0")
+        self.assertIn("[Environment]::GetFolderPath('Desktop')", script)  # bureau éventuellement dans OneDrive / maybe in OneDrive
+        self.assertIn("Join-Path $desktop 'FastSweep (mode mini).lnk'", script)
+        self.assertIn("$link.Arguments = '--mini'", script)
+        program, arguments, _folder, _icon = mini.launch_target()  # depuis les sources / from the sources
+        self.assertTrue(arguments.endswith('main.py" --mini'))
+        with patch.object(mini, "run_powershell",
+                          return_value=SimpleNamespace(returncode=0, stdout="C:\\Users\\x\\Desktop\\F.lnk\n", stderr="")):
+            self.assertEqual(mini.create_desktop_shortcut("F", "d"), r"C:\Users\x\Desktop\F.lnk")
+        with patch.object(mini, "run_powershell", return_value=SimpleNamespace(returncode=1, stdout="", stderr="refusé")):
+            with self.assertRaisesRegex(RuntimeError, "refusé"):
+                mini.create_desktop_shortcut("F", "d")
+
+    def test_mini_start_and_shortcut_options(self):
+        from fastsweep import settings_page
+        window = self.checkbox_window()
+        self.addCleanup(window.close)
+        page = window.settings_page
+        self.assertFalse(page.mini_start_check.isEnabled())  # bêta désactivée / beta off
+        self.assertFalse(page.mini_shortcut_btn.isEnabled())
+        with patch.object(window.palette_hotkey, "register") as register:
+            window.settings.setValue(main_window.SETTING_MINI_AT_START, True)
+            window.open_at_start()  # mode mini inactif : la fenêtre / mini mode off: the window
+            self.assertTrue(window.isVisible())
+            register.assert_called_once()
+        window.hide()
+        with patch.object(mini, "tray_available", return_value=True), \
+                patch.object(settings_page, "tray_available", return_value=True):
+            page.beta_check.setChecked(True)
+            self.addCleanup(window.mini.set_enabled, False)
+            self.assertTrue(page.mini_start_check.isEnabled())
+            page.mini_start_check.setChecked(True)
+            self.assertTrue(window.settings.value(main_window.SETTING_MINI_AT_START, type=bool))
+            page.mini_start_check.setChecked(False)
+            self.assertFalse(window.settings.value(main_window.SETTING_MINI_AT_START, type=bool))
+            window._startup_done = False
+            with patch.object(window.palette_hotkey, "register") as register, \
+                    patch.object(window.mini, "show_panel") as panel:
+                window.open_at_start(mini_requested=True)  # raccourci « --mini » / "--mini" shortcut
+            self.assertFalse(window.isVisible())  # fenêtre jamais montrée / window never shown
+            panel.assert_called_once()
+            register.assert_called_once()  # Win+Maj+U quand même / Win+Shift+U anyway
+            with patch.object(main_window, "create_desktop_shortcut", return_value=r"C:\D\F.lnk") as create, \
+                    patch.object(main_window.MessageBox, "information") as done:
+                page.mini_shortcut_btn.click()
+                self.wait_for_workers(window)
+            create.assert_called_once_with(window.t("mini_shortcut_name"), window.t("mini_shortcut_description"))
+            self.assertIn(r"C:\D\F.lnk", done.call_args.args[2])
+            page.mini_check.setChecked(False)
+            self.assertFalse(page.mini_start_check.isEnabled())
+            self.assertFalse(page.mini_shortcut_btn.isEnabled())
 
     def test_closing_the_window_in_mini_mode_keeps_fastsweep_running(self):
         window, panel, _ = self.mini_window()
@@ -3641,6 +3706,29 @@ class RealLockingTests(unittest.TestCase):
                 with self.assertRaises(PermissionError):
                     folder.rename(folder.with_name("swapped"))
             folder.rename(folder.with_name("renamed"))
+
+
+@unittest.skipUnless(sys.platform == "win32", "Win32 réel : Windows uniquement / real Win32: Windows only")
+class RealShortcutTests(unittest.TestCase):
+    """Le raccourci « Mode mini » sur un vrai Windows, créé dans un dossier temporaire (jamais sur le bureau).
+
+    The "Mini mode" shortcut on a real Windows, made in a temporary folder (never on the desktop).
+    """
+
+    def test_the_shortcut_is_created_and_points_to_fastsweep_in_mini_mode(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary) / "Bureau de l’équipe"  # apostrophe typographique / typographic apostrophe
+            folder.mkdir()
+            path = mini.create_desktop_shortcut("FastSweep (mode mini)", "Ouvre FastSweep en mode mini", str(folder))
+            self.assertEqual(Path(path), folder / "FastSweep (mode mini).lnk")
+            self.assertTrue(Path(path).is_file())
+            check = system.run_powershell(
+                f"$l = (New-Object -ComObject WScript.Shell).CreateShortcut({system.ps_literal(path)}); "
+                "Write-Output $l.TargetPath; Write-Output $l.Arguments", timeout=30)
+            target, arguments = check.stdout.strip().splitlines()[-2:]
+            program, expected, _folder, _icon = mini.launch_target()
+            self.assertEqual(os.path.normcase(target), os.path.normcase(program))
+            self.assertEqual(arguments, expected)
 
 
 if __name__ == "__main__":

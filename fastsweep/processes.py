@@ -8,7 +8,6 @@ Every system access goes through ``api`` (the ``winproc`` module), which the tes
 from __future__ import annotations
 
 import ntpath
-import os
 import time
 from dataclasses import dataclass, field
 
@@ -122,7 +121,7 @@ def own_pids() -> frozenset[int]:
 
     PIDs FastSweep never closes: itself and the PyInstaller launcher that started it (same executable).
     """
-    me = os.getpid()
+    me = api.current_pid()
     pids = {me}
     table = api.process_table()
     parent = table.get(me, (0, ""))[0]

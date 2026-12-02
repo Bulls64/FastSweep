@@ -16,7 +16,7 @@ import psutil
 
 from .i18n import STRINGS
 from .models import AppEntry
-from .system import run_powershell, system_dll, trusted_executable
+from .system import ps_literal, run_powershell, system_dll, trusted_executable
 
 # Codes d'erreur Windows
 # Windows error codes
@@ -287,11 +287,6 @@ def describe_uninstall_error(error: str, lang: str) -> str:
     return error
 
 
-def _ps_literal(value: str) -> str:
-    """Chaîne PowerShell entre apostrophes (les apostrophes internes sont doublées). / Single-quoted PowerShell string."""
-    return "'" + value.replace("'", "''") + "'"
-
-
 def store_uninstall_script(app: AppEntry) -> str:
     """Script PowerShell qui retire un package du Store pour le compte courant.
 
@@ -303,8 +298,8 @@ def store_uninstall_script(app: AppEntry) -> str:
     rejected the package full name. Look up by -Name (the short name), then keep the exact full name;
     Remove-AppxPackage does take -Package with the full name.
     """
-    full_name = _ps_literal(app.package_full_name)
-    lookup = f"Get-AppxPackage -Name {_ps_literal(app.package_name)}" if app.package_name else "Get-AppxPackage"
+    full_name = ps_literal(app.package_full_name)
+    lookup = f"Get-AppxPackage -Name {ps_literal(app.package_name)}" if app.package_name else "Get-AppxPackage"
     return (
         "$ErrorActionPreference = 'Stop'\n"
         f"$package = @({lookup} | Where-Object {{ $_.PackageFullName -eq {full_name} }})\n"

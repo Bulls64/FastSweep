@@ -30,6 +30,7 @@ def main() -> int:
     from PySide6.QtGui import QFont, QIcon
     from PySide6.QtWidgets import QApplication
 
+    from fastsweep.mini import MINI_ARGUMENT
     from fastsweep.window import MainWindow
 
     updater.cleanup_leftovers()  # reste d'une mise à jour précédente (ancienne version) / leftover of a previous update (old version)
@@ -46,7 +47,9 @@ def main() -> int:
     if icon.is_file():
         app.setWindowIcon(QIcon(str(icon)))
     window = MainWindow(check_updates=True)
-    window.show()
+    # « --mini » : raccourci « Mode mini » du bureau (sans effet si le mode mini est désactivé).
+    # "--mini": the "Mini mode" desktop shortcut (no effect when mini mode is off).
+    window.open_at_start(MINI_ARGUMENT in sys.argv[1:])
     return app.exec()
 
 
