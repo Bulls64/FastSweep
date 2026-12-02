@@ -59,9 +59,13 @@ class SingleInstance(QObject):
         self._buffers: dict[QLocalSocket, bytes] = {}
 
     def notify_running(self, mini: bool = False) -> bool:
-        """Réveille l'instance déjà lancée ; False s'il n'y en a pas (ou si elle ne répond pas).
+        """Réveille l'instance déjà lancée ; False s'il n'y en a pas.
 
-        Wakes the instance already running; False when there is none (or it does not answer).
+        Wakes the instance already running; False when there is none.
+        Une connexion réussie prouve qu'elle tourne : ce lancement s'arrête même si elle tarde à lire le message,
+        plutôt que d'ouvrir une seconde copie.
+        A successful connection proves it runs: this launch stops even if it is slow to read the message, rather
+        than opening a second copy.
         """
         socket = QLocalSocket()
         socket.connectToServer(self.name)
@@ -77,9 +81,11 @@ class SingleInstance(QObject):
             except (AttributeError, OSError):
                 pass
         socket.write(MINI if mini else SHOW)
-        delivered = socket.waitForBytesWritten(TIMEOUT_MS)
+        socket.waitForBytesWritten(TIMEOUT_MS)
         socket.disconnectFromServer()
-        return delivered
+        if socket.state() != QLocalSocket.LocalSocketState.UnconnectedState:
+            socket.waitForDisconnected(TIMEOUT_MS)  # laisse partir le message / lets the message go
+        return True
 
     def listen(self) -> bool:
         """Devient l'instance principale. / Becomes the main instance."""

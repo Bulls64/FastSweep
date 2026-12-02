@@ -1803,19 +1803,31 @@ class HelperTests(unittest.TestCase):
             self.qt_app.processEvents()
             time.sleep(0.01)
 
+    def second_launch(self, name: str, mini: bool = False) -> bool:
+        """Le second lancement dans un autre fil, comme un autre processus : la première instance lit pendant ce temps.
+
+        The second launch in another thread, like another process: the first instance reads meanwhile.
+        """
+        import threading
+        result = []
+        thread = threading.Thread(target=lambda: result.append(instance.SingleInstance(name).notify_running(mini)))
+        thread.start()
+        self.wait_for(lambda: not thread.is_alive(), 10)
+        thread.join(10)
+        return result[0]
+
     def test_a_second_launch_wakes_the_first_instance(self):
         first, received = self.channel()
-        second = instance.SingleInstance(first.name)
-        self.assertFalse(second.notify_running())  # personne n'écoute encore / nobody listens yet
+        self.assertFalse(self.second_launch(first.name))  # personne n'écoute encore / nobody listens yet
         self.assertTrue(first.listen())
-        self.assertTrue(second.notify_running(mini=True))
+        self.assertTrue(self.second_launch(first.name, mini=True))
         self.wait_for(lambda: received)
         self.assertEqual(received, [True])  # mode mini demandé / mini mode requested
-        self.assertTrue(second.notify_running())
+        self.assertTrue(self.second_launch(first.name))
         self.wait_for(lambda: len(received) == 2)
         self.assertEqual(received, [True, False])
         first.release()  # relance de FastSweep : la place est libre / FastSweep relaunching: the place is free
-        self.assertFalse(second.notify_running())
+        self.assertFalse(self.second_launch(first.name))
         self.assertTrue(first.listen())
 
     def test_the_channel_ignores_anything_but_its_two_messages(self):
