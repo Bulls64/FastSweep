@@ -133,7 +133,7 @@ Run `build.bat` by double-clicking it or from a terminal. It checks Python, inst
 
 `build.ps1` does the same thing (`-SansTests` to skip the tests). If PowerShell refuses to run it because it is not signed, use `build.bat` or `powershell -ExecutionPolicy Bypass -File .\build.ps1`.
 
-The installer is built with [Inno Setup](https://jrsoftware.org/isinfo.php) 6.3 or later: put `FastSweep.exe` and `FastSweep-arm64.exe` in `dist`, then run `installer\build-installer.ps1 -DistDir dist` (it takes the version from `fastsweep/__init__.py`). The release workflow does it on GitHub and tries the installer for real (`installer\test-installer.ps1`) before attaching it.
+The installer is built with [Inno Setup](https://jrsoftware.org/isinfo.php) 6.3 or later: after `build.bat`, run `build-installer.bat`: it builds `dist\FastSweep-Setup.exe` from `dist\FastSweep.exe` and takes the version from `fastsweep/__init__.py`. Without `FastSweep-arm64.exe` in `dist` (a local build), the installer puts the x64 version on every PC; the one attached to releases holds both. The release workflow does it on GitHub and tries the installer for real (`installer\test-installer.ps1`) before attaching it.
 
 ### Keyboard shortcuts
 
@@ -300,7 +300,7 @@ Lancez `build.bat`, par double-clic ou dans un terminal. Il vérifie Python, ins
 
 `build.ps1` fait la même chose (`-SansTests` pour sauter les tests). Si PowerShell refuse de le lancer parce qu'il n'est pas signé, utilisez `build.bat` ou `powershell -ExecutionPolicy Bypass -File .\build.ps1`.
 
-L'installateur se construit avec [Inno Setup](https://jrsoftware.org/isinfo.php) 6.3 ou plus récent : mettez `FastSweep.exe` et `FastSweep-arm64.exe` dans `dist`, puis lancez `installer\build-installer.ps1 -DistDir dist` (il prend la version dans `fastsweep/__init__.py`). Le workflow de release le fait sur GitHub et essaie vraiment l'installateur (`installer\test-installer.ps1`) avant de le joindre.
+L'installateur se construit avec [Inno Setup](https://jrsoftware.org/isinfo.php) 6.3 ou plus récent : après `build.bat`, lancez `build-installer.bat` : il construit `dist\FastSweep-Setup.exe` à partir de `dist\FastSweep.exe` et prend la version dans `fastsweep/__init__.py`. Sans `FastSweep-arm64.exe` dans `dist` (cas d'un build local), l'installateur pose la version x64 sur tous les PC ; celui joint aux releases contient les deux. Le workflow de release le fait sur GitHub et essaie vraiment l'installateur (`installer\test-installer.ps1`) avant de le joindre.
 
 ### Raccourcis clavier
 

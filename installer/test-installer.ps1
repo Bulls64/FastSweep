@@ -1,4 +1,4 @@
-# Essai réel de l'installateur sur un runner Windows : installation silencieuse pour l'utilisateur courant puis
+﻿# Essai réel de l'installateur sur un runner Windows : installation silencieuse pour l'utilisateur courant puis
 # pour tous les utilisateurs, vérifications, désinstallation silencieuse, vérifications.
 # Real test of the installer on a Windows runner: silent install for the current user then for all users, checks,
 # silent uninstall, checks.

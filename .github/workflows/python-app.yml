@@ -84,3 +84,10 @@ jobs:
       - name: Install and uninstall for real
         shell: pwsh
         run: ./installer/test-installer.ps1 -Setup dist/FastSweep-Setup.exe -Expected dist/FastSweep.exe
+
+      - name: Build the installer like a local build (x64 exe only)
+        shell: cmd
+        run: |
+          del dist\FastSweep-arm64.exe dist\FastSweep-Setup.exe
+          call build-installer.bat
+          if not exist dist\FastSweep-Setup.exe exit /b 1

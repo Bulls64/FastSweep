@@ -9,7 +9,8 @@
 ;
 ; Compilation / Build:
 ;   ISCC /DAppVersion=1.1.0 /DDistDir=..\dist installer\FastSweep.iss
-; DistDir doit contenir FastSweep.exe (x64) et FastSweep-arm64.exe. / DistDir must hold FastSweep.exe (x64) and FastSweep-arm64.exe.
+; DistDir doit contenir FastSweep.exe (x64) et FastSweep-arm64.exe ; avec /DNoArm64, FastSweep.exe suffit.
+; DistDir must hold FastSweep.exe (x64) and FastSweep-arm64.exe; with /DNoArm64, FastSweep.exe is enough.
 ;
 ; Mise à jour silencieuse lancée par FastSweep / Silent update started by FastSweep:
 ;   FastSweep-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /ALLUSERS|/CURRENTUSER /LAUNCH=1
@@ -81,8 +82,15 @@ english.DeleteData=Also delete your FastSweep settings, history and registry bac
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
+#ifdef NoArm64
+; Construit sans FastSweep-arm64.exe : la version x64 est posée partout (émulée sur ARM, elle passe à la version
+; native à sa prochaine mise à jour). / Built without FastSweep-arm64.exe: the x64 version goes everywhere
+; (emulated on ARM, it switches to the native version at its next update).
+Source: "{#DistDir}\FastSweep.exe"; DestDir: "{app}"; Flags: ignoreversion
+#else
 Source: "{#DistDir}\FastSweep.exe"; DestDir: "{app}"; Check: not IsArm64; Flags: ignoreversion
 Source: "{#DistDir}\FastSweep-arm64.exe"; DestDir: "{app}"; DestName: "FastSweep.exe"; Check: IsArm64; Flags: ignoreversion
+#endif
 
 [Icons]
 Name: "{autoprograms}\FastSweep"; Filename: "{app}\FastSweep.exe"
