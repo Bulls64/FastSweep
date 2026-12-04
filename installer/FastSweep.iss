@@ -8,7 +8,7 @@
 ; (%LOCALAPPDATA%\Programs, no rights). One installer for x64 and ARM64: it puts the exe of the PC's architecture.
 ;
 ; Compilation / Build:
-;   ISCC /DAppVersion=1.1.0 /DDistDir=..\dist installer\FastSweep.iss
+;   ISCC /DAppVersion=1.1.1 /DDistDir=..\dist installer\FastSweep.iss
 ; DistDir doit contenir FastSweep.exe (x64) et FastSweep-arm64.exe ; avec /DNoArm64, FastSweep.exe suffit.
 ; DistDir must hold FastSweep.exe (x64) and FastSweep-arm64.exe; with /DNoArm64, FastSweep.exe is enough.
 ;
