@@ -32,6 +32,7 @@ def main() -> int:
 
     from fastsweep.instance import SingleInstance, hold_app_mutex
     from fastsweep.mini import MINI_ARGUMENT
+    from fastsweep.open_apps_page import CLOSE_ALL_ARGUMENT
     from fastsweep.window import MainWindow
 
     updater.cleanup_leftovers()  # reste d'une mise à jour précédente (ancienne version) / leftover of a previous update (old version)
@@ -47,10 +48,12 @@ def main() -> int:
     # « --mini » : raccourci « Mode mini » du bureau (sans effet si le mode mini est désactivé).
     # "--mini": the "Mini mode" desktop shortcut (no effect when mini mode is off).
     mini_requested = MINI_ARGUMENT in sys.argv[1:]
+    # « --close-all » : raccourci « Tout fermer » du bureau. / "--close-all": the desktop "Close all" shortcut.
+    close_all = CLOSE_ALL_ARGUMENT in sys.argv[1:]
     # FastSweep tourne déjà : il est réveillé, et ce lancement s'arrête là.
     # FastSweep is already running: it is woken up, and this launch stops there.
     instance = SingleInstance()
-    if instance.notify_running(mini_requested):
+    if instance.notify_running(mini_requested, close_all):
         return 0
     instance.listen()
     hold_app_mutex()  # l'installateur attend la fermeture de FastSweep / the installer waits for FastSweep to close
@@ -59,7 +62,7 @@ def main() -> int:
         app.setWindowIcon(QIcon(str(icon)))
     window = MainWindow(check_updates=True)
     window.attach_instance(instance)
-    window.open_at_start(mini_requested)
+    window.open_at_start(mini_requested, close_all)
     return app.exec()
 
 

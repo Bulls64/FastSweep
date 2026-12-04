@@ -73,31 +73,31 @@ def mini_enabled(settings) -> bool:
     return settings.value(SETTING_BETA, False, type=bool) and settings.value(SETTING_MINI, True, type=bool)
 
 
-def launch_target() -> tuple[str, str, str, str]:
-    """(programme, arguments, dossier de travail, icône) pour lancer FastSweep en mode mini.
+def launch_target(argument: str = MINI_ARGUMENT) -> tuple[str, str, str, str]:
+    """(programme, arguments, dossier de travail, icône) pour lancer FastSweep avec cet argument (mode mini par défaut).
 
-    (program, arguments, working folder, icon) to start FastSweep in mini mode.
+    (program, arguments, working folder, icon) to start FastSweep with this argument (mini mode by default).
     Exécutable PyInstaller : lui-même ; depuis les sources : pythonw (sans console) avec main.py.
     PyInstaller executable: itself; from the sources: pythonw (no console) with main.py.
     """
     if getattr(sys, "frozen", False):
-        return sys.executable, MINI_ARGUMENT, ntpath.dirname(sys.executable), f"{sys.executable},0"
+        return sys.executable, argument, ntpath.dirname(sys.executable), f"{sys.executable},0"
     executable = Path(sys.executable)
     root = Path(__file__).resolve().parents[1]
     pythonw = executable.with_name("pythonw.exe")
     program = pythonw if pythonw.is_file() else executable
     icon = root / "assets" / "fastsweep.ico"
-    return str(program), f'"{root / "main.py"}" {MINI_ARGUMENT}', str(root), str(icon) if icon.is_file() else ""
+    return str(program), f'"{root / "main.py"}" {argument}', str(root), str(icon) if icon.is_file() else ""
 
 
-def shortcut_script(name: str, description: str, folder: str | None = None) -> str:
+def shortcut_script(name: str, description: str, folder: str | None = None, argument: str = MINI_ARGUMENT) -> str:
     """Script PowerShell qui crée (ou remplace) le raccourci sur le bureau de l'utilisateur et affiche son chemin.
 
     PowerShell script that creates (or replaces) the shortcut on the user's desktop and prints its path.
     Le dossier Bureau vient de Windows (il peut être redirigé vers OneDrive). / The Desktop folder comes from
     Windows (it may be redirected to OneDrive). ``folder`` le remplace (tests). / ``folder`` replaces it (tests).
     """
-    program, arguments, working, icon = launch_target()
+    program, arguments, working, icon = launch_target(argument)
     desktop = ps_literal(folder) if folder else "[Environment]::GetFolderPath('Desktop')"
     lines = [
         "$ErrorActionPreference = 'Stop'",
@@ -115,9 +115,13 @@ def shortcut_script(name: str, description: str, folder: str | None = None) -> s
     return "\n".join(lines)
 
 
-def create_desktop_shortcut(name: str, description: str, folder: str | None = None) -> str:
-    """Crée le raccourci « Mode mini » sur le bureau ; rend son chemin. / Creates the "Mini mode" desktop shortcut; returns its path."""
-    result = run_powershell(shortcut_script(name, description, folder), timeout=30)
+def create_desktop_shortcut(name: str, description: str, folder: str | None = None, argument: str = MINI_ARGUMENT) -> str:
+    """Crée sur le bureau un raccourci qui lance FastSweep avec cet argument (« Mode mini », « Tout fermer ») ; rend
+    son chemin.
+
+    Creates a desktop shortcut that starts FastSweep with this argument ("Mini mode", "Close all"); returns its path.
+    """
+    result = run_powershell(shortcut_script(name, description, folder, argument), timeout=30)
     if result.returncode != 0:
         raise RuntimeError(result.stderr.strip() or f"exit code {result.returncode}")
     return result.stdout.strip().splitlines()[-1] if result.stdout.strip() else name

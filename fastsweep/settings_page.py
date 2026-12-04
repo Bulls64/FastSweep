@@ -143,6 +143,9 @@ class SettingsPage(QWidget):
         for check in (self.close_confirm, self.close_before_uninstall):
             check.toggled.connect(self.save_close_options)
         self.add_checks(open_apps, self.close_confirm, self.close_before_uninstall)
+        self.close_all_shortcut_btn = QPushButton()
+        self.close_all_shortcut_btn.clicked.connect(lambda: self.host.create_close_all_shortcut())
+        self.close_all_shortcut_row = self.row(open_apps, self.close_all_shortcut_btn)
 
         self.updates_label = self.section(layout)
         updates = self.card(layout)
@@ -338,6 +341,8 @@ class SettingsPage(QWidget):
         self.mini_check.setAccessibleName(self.t("mini_mode"))
         self.mini_start_check.setAccessibleName(self.t("settings_mini_start"))
         self.mini_shortcut_btn.setText(self.t("settings_mini_shortcut_btn"))
+        self.close_all_shortcut_btn.setText(self.t("settings_mini_shortcut_btn"))
+        self.close_all_shortcut_btn.setAccessibleName(self.t("settings_close_all_shortcut"))
         self.open_apps_label.setText(self.t("settings_open_apps"))
         self.palette_label.setText(self.t("settings_palette"))
         self.compact_check.setAccessibleName(self.t("settings_compact"))
@@ -348,6 +353,7 @@ class SettingsPage(QWidget):
                 (self.whats_new_row, "settings_whats_new_title", "settings_whats_new_desc"),
                 (self.close_mode_row, "settings_close_mode", "settings_close_mode_desc"),
                 (self.close_timeout_row, "settings_close_timeout", "settings_close_timeout_desc"),
+                (self.close_all_shortcut_row, "settings_close_all_shortcut", "settings_close_all_shortcut_desc"),
                 (self.compact_row, "settings_compact", "settings_compact_desc"),
                 (self.palette_hotkey_row, "settings_palette_hotkey", "settings_palette_hotkey_desc"),
                 (self.beta_row, "settings_beta_enable", "settings_beta_desc"),

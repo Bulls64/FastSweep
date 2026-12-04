@@ -1843,7 +1843,7 @@ class HelperTests(unittest.TestCase):
             self.qt_app.processEvents()
             time.sleep(0.01)
 
-    def second_launch(self, name: str, mini: bool = False) -> bool:
+    def second_launch(self, name: str, mini: bool = False, close_all: bool = False) -> bool:
         """Le second lancement dans un vrai autre processus Python, comme un double-clic sur FastSweep ; la première
         instance lit pendant ce temps (un fil du même processus garderait le GIL en attendant la réponse).
 
@@ -1852,7 +1852,7 @@ class HelperTests(unittest.TestCase):
         """
         root = Path(__file__).resolve().parents[1]
         code = ("import sys; sys.path[:0] = sys.argv[1:]; from fastsweep.instance import SingleInstance; "
-                f"print(SingleInstance({name!r}).notify_running({mini!r}))")
+                f"print(SingleInstance({name!r}).notify_running({mini!r}, {close_all!r}))")
         paths = [str(root)] + [path for path in sys.path if path.endswith("stubs")]  # faux winreg hors Windows / fake winreg off Windows
         child = subprocess.Popen([sys.executable, "-c", code, *paths], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                  text=True, env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))
@@ -1871,6 +1871,11 @@ class HelperTests(unittest.TestCase):
         self.assertTrue(self.second_launch(first.name))
         self.wait_for(lambda: len(received) == 2)
         self.assertEqual(received, [True, False])
+        asked = []
+        first.close_all_requested.connect(lambda: asked.append(True))
+        self.assertTrue(self.second_launch(first.name, close_all=True))  # raccourci « Tout fermer » / "Close all" shortcut
+        self.wait_for(lambda: asked)
+        self.assertEqual((asked, received), ([True], [True, False]))  # rien d'autre de réveillé / nothing else woken
         first.release()  # relance de FastSweep : la place est libre / FastSweep relaunching: the place is free
         self.assertFalse(self.second_launch(first.name))
         self.assertTrue(first.listen())
@@ -2225,6 +2230,77 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(window.open_page.table.rowCount(), 0)
         self.assertEqual(window.open_page.empty_label.text(), window.t("oa_empty"))
         window.close()
+
+    def test_the_close_all_shortcut_closes_everything_then_quits(self):
+        system = self.fake_desktop()
+        window = self.open_apps_window(system)
+        window.settings.setValue(open_apps_page.SETTING_CLOSE_CONFIRM, False)
+        with patch.object(window, "quit_app") as quit_app, patch.object(window, "show") as show:
+            window.open_at_start(close_all=True)
+            self.wait_for_workers(window)
+            for _ in range(50):
+                if quit_app.called:
+                    break
+                QTest.qWait(20)
+        show.assert_not_called()  # ni fenêtre ni panneau / neither window nor panel
+        self.assertEqual(sorted(pid for pid, _ in system.terminated), [100, 200])
+        quit_app.assert_called_once()
+        self.assertIsNone(window._close_all_then_quit)
+        window.close()
+
+    def test_the_close_all_shortcut_respects_the_confirmation_and_an_open_fastsweep(self):
+        system = self.fake_desktop()
+        window = self.open_apps_window(system)
+        with patch.object(window, "quit_app") as quit_app, \
+                patch.object(window, "confirm_risky", return_value=False) as confirm:
+            window.close_all_applications(quit_after=True)
+            self.wait_for_workers(window)
+            for _ in range(50):
+                if quit_app.called:
+                    break
+                QTest.qWait(20)
+        confirm.assert_called_once()  # forcée par défaut : avertissement / forced by default: warning
+        self.assertEqual(system.terminated, [])  # annulé : rien de fermé / cancelled: nothing closed
+        quit_app.assert_called_once()  # lancé pour ça : FastSweep quitte quand même / started for it: quits anyway
+        first, _received = self.channel()
+        first.listen()
+        window.attach_instance(first)
+        window.settings.setValue(open_apps_page.SETTING_CLOSE_CONFIRM, False)
+        with patch.object(window, "quit_app") as quit_app:
+            first.close_all_requested.emit()  # FastSweep déjà ouvert : il ferme tout et reste / already open: closes all, stays
+            self.wait_for_workers(window)
+            QTest.qWait(50)
+            self.wait_for_workers(window)
+        self.assertEqual(sorted(pid for pid, _ in system.terminated), [100, 200])
+        quit_app.assert_not_called()
+        with patch.object(main_window.MessageBox, "information") as info, patch.object(window, "quit_app") as quit_app:
+            window.close_all_applications(quit_after=True)  # plus rien d'ouvert / nothing open any more
+            self.wait_for_workers(window)
+            for _ in range(50):
+                if quit_app.called:
+                    break
+                QTest.qWait(20)
+        self.assertEqual(info.call_args.args[2], window.t("oa_close_all_none"))
+        quit_app.assert_called_once()
+        window.close()
+
+    def test_settings_create_the_close_all_shortcut(self):
+        window = self.checkbox_window()
+        self.addCleanup(window.close)
+        page = window.settings_page
+        self.assertEqual(page.close_all_shortcut_row[0].text(), window.t("settings_close_all_shortcut"))
+        with patch.object(main_window, "create_desktop_shortcut", return_value=r"C:\Bureau\Tout fermer (FastSweep).lnk") as create, \
+                patch.object(main_window.MessageBox, "information") as info:
+            page.close_all_shortcut_btn.click()
+            self.wait_for_workers(window)
+        create.assert_called_once_with(window.t("close_all_shortcut_name"), window.t("close_all_shortcut_description"),
+                                       argument=open_apps_page.CLOSE_ALL_ARGUMENT)
+        self.assertIn("Tout fermer (FastSweep).lnk", info.call_args.args[2])
+        with patch.object(mini.sys, "frozen", True, create=True), \
+                patch.object(mini.sys, "executable", r"C:\Program Files\FastSweep\FastSweep.exe"):
+            script = mini.shortcut_script("Tout fermer (FastSweep)", "d", argument=open_apps_page.CLOSE_ALL_ARGUMENT)
+        self.assertIn("$link.Arguments = '--close-all'", script)
+        self.assertIn("Join-Path $desktop 'Tout fermer (FastSweep).lnk'", script)
 
     def test_graceful_close_offers_to_force_the_survivors(self):
         system = self.fake_desktop()
@@ -4065,6 +4141,16 @@ class RealShortcutTests(unittest.TestCase):
             program, expected, _folder, _icon = mini.launch_target()
             self.assertEqual(os.path.normcase(target), os.path.normcase(program))
             self.assertEqual(arguments, expected)
+
+    def test_the_close_all_shortcut_points_to_fastsweep_with_its_argument(self):
+        from fastsweep.open_apps_page import CLOSE_ALL_ARGUMENT
+        with tempfile.TemporaryDirectory() as temporary:
+            path = mini.create_desktop_shortcut("Tout fermer (FastSweep)", "Ferme tout", temporary, CLOSE_ALL_ARGUMENT)
+            self.assertEqual(Path(path), Path(temporary) / "Tout fermer (FastSweep).lnk")
+            check = system.run_powershell(
+                f"$l = (New-Object -ComObject WScript.Shell).CreateShortcut({system.ps_literal(path)}); "
+                "Write-Output $l.Arguments", timeout=30)
+            self.assertTrue(check.stdout.strip().splitlines()[-1].endswith(CLOSE_ALL_ARGUMENT))
 
 
 if __name__ == "__main__":

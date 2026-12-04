@@ -53,6 +53,7 @@ from .inventory import display_icon_path, format_date, format_size, read_classic
 from .models import AppEntry, FileCandidate, RegistryCandidate
 from . import processes, table_page
 from .open_apps_page import (
+    CLOSE_ALL_ARGUMENT,
     SETTING_CLOSE_BEFORE_UNINSTALL,
     SETTING_CLOSE_MODE,
     SETTING_CLOSE_TIMEOUT,
@@ -204,6 +205,10 @@ class MainWindow(QMainWindow):
         self._startup_done = False
         self.single_instance = None  # canal de l'instance unique, branché par main.py / single-instance channel, set by main.py
         self._quitting = False  # « Quitter » du mode mini : fermer pour de bon / mini mode's "Quit": close for good
+        # Raccourci « Tout fermer » : None (rien en cours), False (FastSweep reste ouvert après), True (lancé pour ça :
+        # il quitte après). / "Close all" shortcut: None (nothing running), False (FastSweep stays open after), True
+        # (started for it: it quits after).
+        self._close_all_then_quit: bool | None = None
         self.build_ui()
         if self.compact:
             self.apply_compact()
@@ -364,6 +369,7 @@ class MainWindow(QMainWindow):
         apps_layout.setSpacing(16)
         self.pages.addWidget(self.apps_page)
         self.open_page = OpenAppsPage(self)
+        self.open_page.closing_finished.connect(self.close_all_finished)
         self.pages.addWidget(self.open_page)
         self.background_page = BackgroundPage(self)
         self.pages.addWidget(self.background_page)
@@ -620,6 +626,7 @@ class MainWindow(QMainWindow):
         """
         self.single_instance = instance
         instance.activated.connect(self.activate_from_launch)
+        instance.close_all_requested.connect(self.close_all_applications)
 
     def activate_from_launch(self, mini_requested: bool) -> None:
         """Second lancement : le panneau du mode mini (raccourci « Mode mini ») s'il est actif, sinon la fenêtre.
@@ -653,13 +660,17 @@ class MainWindow(QMainWindow):
             self.quit_app()
         return bool(started)
 
-    def open_at_start(self, mini_requested: bool = False) -> None:
+    def open_at_start(self, mini_requested: bool = False, close_all: bool = False) -> None:
         """Premier affichage : le panneau du mode mini (raccourci « Mode mini » ou réglage « Démarrer en mode mini »)
-        s'il est actif, sinon la fenêtre.
+        s'il est actif, sinon la fenêtre. Raccourci « Tout fermer » : ni l'un ni l'autre, FastSweep ferme les
+        applications puis quitte.
 
         First display: the mini mode panel (the "Mini mode" shortcut or the "Start in mini mode" setting) when it is
-        on, otherwise the window.
+        on, otherwise the window. "Close all" shortcut: neither, FastSweep closes the applications then quits.
         """
+        if close_all:
+            self.close_all_applications(quit_after=True)
+            return
         wanted = mini_requested or self.settings.value(SETTING_MINI_AT_START, False, type=bool)
         if wanted and self.mini.active:
             self.run_startup_tasks()
@@ -1072,6 +1083,63 @@ class MainWindow(QMainWindow):
                                                                 self.t("mini_shortcut_done").format(path=path)),
                             lambda error: MessageBox.warning(self, self.t("mini_mode"),
                                                              self.t("mini_shortcut_failed").format(error=error.strip()[:400])))
+
+    def create_close_all_shortcut(self) -> None:
+        """Raccourci « Tout fermer (FastSweep) » sur le bureau : il ferme toutes les applications ouvertes.
+
+        "Close all (FastSweep)" desktop shortcut: it closes every open application.
+        """
+        name, description = self.t("close_all_shortcut_name"), self.t("close_all_shortcut_description")
+        self.run_background(lambda: create_desktop_shortcut(name, description, argument=CLOSE_ALL_ARGUMENT),
+                            lambda path: MessageBox.information(self, self.t("open_apps"),
+                                                                self.t("mini_shortcut_done").format(path=path)),
+                            lambda error: MessageBox.warning(self, self.t("open_apps"),
+                                                             self.t("mini_shortcut_failed").format(error=error.strip()[:400])))
+
+    # --- Raccourci « Tout fermer » / "Close all" shortcut ----------------------------------------------
+
+    def close_all_applications(self, quit_after: bool = False) -> None:
+        """Ferme toutes les applications ouvertes comme « Tout fermer » de la page (mode et confirmation des réglages,
+        historique), sans ouvrir la fenêtre. ``quit_after`` : FastSweep a été lancé pour ça et quitte ensuite.
+
+        Closes every open application like the page's "Close all" (mode and confirmation from the settings,
+        history), without opening the window. ``quit_after``: FastSweep was started for this and quits afterwards.
+        """
+        if self._close_all_then_quit is not None:  # déjà en cours (double-clic) / already running (double-click)
+            return
+        if self._busy:
+            MessageBox.information(self, self.t("open_apps"), self.t("close_all_busy"))
+            if quit_after:
+                self.quit_when_idle()
+            return
+        self._close_all_then_quit = quit_after
+        self.run_background(processes.open_applications, self.close_all_listed, self.close_all_list_failed)
+
+    def close_all_listed(self, result) -> None:
+        targets = list(result[0])
+        if not targets:
+            MessageBox.information(self, self.t("open_apps"), self.t("oa_close_all_none"))
+            self.close_all_finished()
+        elif not self.open_page.close_targets(targets, everything=True):  # confirmation annulée / confirmation cancelled
+            self.close_all_finished()
+
+    def close_all_list_failed(self, error: str) -> None:
+        MessageBox.critical(self, self.t("open_apps"), self.t("oa_load_error").format(error=error.strip()[:400]))
+        self.close_all_finished()
+
+    def close_all_finished(self) -> None:
+        quit_after, self._close_all_then_quit = self._close_all_then_quit, None
+        if quit_after:
+            self.quit_when_idle()
+
+    def quit_when_idle(self) -> None:
+        """Quitte dès que les tâches de fond (relecture de la liste…) sont finies : la fenêtre refuse de se fermer
+        avant. / Quits as soon as the background tasks (list read again…) are over: the window refuses to close before.
+        """
+        if any(worker.isRunning() for worker in self._workers):
+            QTimer.singleShot(100, self.quit_when_idle)
+            return
+        self.quit_app()
 
     def enter_mini_mode(self) -> None:
         """Range la fenêtre et ouvre le panneau du mode mini. / Puts the window away and opens the mini mode panel."""

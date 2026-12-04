@@ -6,7 +6,7 @@ File Explorer.
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtWidgets import QHBoxLayout, QHeaderView, QPushButton
 
 from . import processes
@@ -26,6 +26,9 @@ SETTING_CLOSE_MODE = "close_mode"  # « force » (instantané) ou « graceful »
 SETTING_CLOSE_TIMEOUT = "close_timeout"  # secondes laissées en fermeture douce / seconds given in graceful mode
 SETTING_CLOSE_CONFIRM = "close_confirm"
 SETTING_CLOSE_BEFORE_UNINSTALL = "close_before_uninstall"
+# Raccourci « Tout fermer » du bureau (Réglages) : FastSweep ferme toutes les applications ouvertes.
+# The desktop "Close all" shortcut (Settings): FastSweep closes every open application.
+CLOSE_ALL_ARGUMENT = "--close-all"
 CLOSE_DEFAULTS = {SETTING_CLOSE_MODE: "force", SETTING_CLOSE_TIMEOUT: processes.DEFAULT_GRACEFUL_TIMEOUT,
                   SETTING_CLOSE_CONFIRM: True, SETTING_CLOSE_BEFORE_UNINSTALL: True}
 ERROR_KEYS = {"access_denied": "oa_err_access_denied", "process_changed": "oa_err_process_changed",
@@ -54,6 +57,9 @@ class OpenAppsPage(TablePage):
     """Contenu de la page ; socle commun dans ``TablePage``. / Page content; shared base in ``TablePage``."""
 
     TITLE_KEY, LOADING_KEY, LOAD_ERROR_KEY = "open_apps", "oa_loading", "oa_load_error"
+    # Une fermeture lancée par close_targets() est terminée (réussie ou non, survivants traités).
+    # A closing started by close_targets() is over (successful or not, survivors handled).
+    closing_finished = Signal()
 
     def __init__(self, host):
         self.apps: list[processes.Target] = []
@@ -243,19 +249,26 @@ class OpenAppsPage(TablePage):
             return self.host.confirm_risky(self.t("oa_confirm_title"), prompt + "\n\n" + self.t("oa_confirm_force"))
         return MessageBox.question(self, self.t("oa_confirm_title"), prompt) == MessageBox.StandardButton.Yes
 
-    def close_targets(self, targets: list[processes.Target], everything: bool = False) -> None:
-        """Ferme ces applications selon le mode choisi dans les réglages (forcé par défaut : instantané).
+    def close_targets(self, targets: list[processes.Target], everything: bool = False) -> bool:
+        """Ferme ces applications selon le mode choisi dans les réglages (forcé par défaut : instantané) ; False si
+        l'utilisateur a annulé. ``closing_finished`` est émis à la fin.
 
-        Closes these applications according to the mode chosen in the settings (forced by default: instant).
+        Closes these applications according to the mode chosen in the settings (forced by default: instant); False
+        when the user cancelled. ``closing_finished`` is emitted at the end.
         """
         if not self.confirm_close(targets, everything):
-            return
+            return False
         self.status_label.setText(self.t("oa_closing"))
         if self.force_mode:
             self.host.run_background(lambda: processes.force_processes(targets), self.closed, self.action_failed)
         else:
             timeout = close_setting(self.host.settings, SETTING_CLOSE_TIMEOUT)
             self.host.run_background(lambda: processes.close_processes(targets, timeout), self.closed, self.action_failed)
+        return True
+
+    def action_failed(self, error: str) -> None:
+        super().action_failed(error)
+        self.closing_finished.emit()
 
     def closed(self, results: list[processes.Result]) -> None:
         counts = processes.summarize(results)
@@ -280,6 +293,7 @@ class OpenAppsPage(TablePage):
             self.host.run_background(lambda: processes.force_processes(survivors), self.closed, self.action_failed)
             return
         self.load()
+        self.closing_finished.emit()
 
     def ask_force(self, survivors: list[processes.Target]) -> bool:
         """Fermeture douce : propose d'arrêter les applications encore ouvertes (elles attendent peut-être une réponse).

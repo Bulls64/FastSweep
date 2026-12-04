@@ -53,6 +53,7 @@ FastSweep lists the desktop programs and Microsoft Store apps installed on your 
 - Close the checked applications, or all of them. Closing is **forced and instant** by default (unsaved data is lost); a **graceful** mode in Settings asks each application to close so it can offer to save, then offers to force those still open after the delay you choose.
 - Windows stays usable: shell processes (Explorer, TextInputHost…) are never closed, and each process is checked against its creation time before acting, so a reused PID is never stopped.
 - **Close folders** closes every File Explorer window while the desktop and taskbar keep running; **Restart File Explorer** brings back a frozen taskbar. As administrator, FastSweep lets Windows restart it with your normal rights and never starts it itself.
+- **“Close all” shortcut**: a button in Settings creates a “Close all (FastSweep)” desktop shortcut (`--close-all` argument). A double-click closes every open application with the closing mode and confirmation set in Settings, without opening FastSweep's window, records it in the history, then FastSweep quits. If FastSweep is already open, it does the job and stays as it was.
 - Before an uninstall, FastSweep offers to close the programs still running from the app's folder, which often make uninstallers fail or leave locked files (can be turned off).
 
 **Background processes** (from [CloseAllPython](https://github.com/Bulls64/CloseAllPython))
@@ -220,6 +221,7 @@ FastSweep liste les programmes classiques et les applications Microsoft Store in
 - Fermez les applications cochées, ou toutes. La fermeture est **forcée et instantanée** par défaut (les données non enregistrées sont perdues) ; un mode **doux**, dans les Réglages, demande à chaque application de se fermer pour qu'elle puisse proposer d'enregistrer, puis propose de forcer celles encore ouvertes après le délai choisi.
 - Windows reste utilisable : les processus du shell (Explorateur, TextInputHost…) ne sont jamais fermés, et chaque processus est vérifié par son heure de création avant d'agir, pour ne jamais arrêter un PID réutilisé.
 - **Fermer les dossiers** ferme toutes les fenêtres de l'Explorateur sans toucher au bureau ni à la barre des tâches ; **Redémarrer l'Explorateur** fait revenir une barre des tâches figée. En administrateur, FastSweep laisse Windows le relancer avec vos droits normaux et ne le lance jamais lui-même.
+- **Raccourci « Tout fermer »** : un bouton des Réglages crée sur le bureau un raccourci « Tout fermer (FastSweep) » (argument `--close-all`). Un double-clic ferme toutes les applications ouvertes avec le mode de fermeture et la confirmation choisis dans les Réglages, sans ouvrir la fenêtre de FastSweep, l'inscrit dans l'historique, puis FastSweep quitte. Si FastSweep est déjà ouvert, il fait le travail et reste comme il était.
 - Avant une désinstallation, FastSweep propose de fermer les programmes qui tournent encore depuis le dossier de l'application ; ils font souvent échouer les désinstalleurs ou laissent des fichiers verrouillés (désactivable).
 
 **Processus en arrière-plan** (repris de [CloseAllPython](https://github.com/Bulls64/CloseAllPython))

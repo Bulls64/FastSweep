@@ -4,9 +4,9 @@ mode mini) puis s'arrête.
 A single FastSweep instance per session: a second launch wakes the first one (window or mini mode panel), then stops.
 
 Les deux instances se parlent par un canal local nommé (tube nommé sous Windows), réservé à l'utilisateur courant
-(UserAccessOption) : un autre compte ne peut ni s'y connecter ni réveiller FastSweep. Seuls deux messages existent.
+(UserAccessOption) : un autre compte ne peut ni s'y connecter ni réveiller FastSweep. Seuls trois messages existent.
 The two instances talk over a named local channel (named pipe on Windows), restricted to the current user
-(UserAccessOption): another account can neither connect nor wake FastSweep. Only two messages exist.
+(UserAccessOption): another account can neither connect nor wake FastSweep. Only three messages exist.
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from .system import is_windows
 APP_MUTEX = "FastSweep-AppMutex"
 _mutex_handles: list[int] = []
 
-SHOW, MINI, ACK = b"show", b"mini", b"ok"  # l'accusé de réception évite de raccrocher avant la lecture / the ack avoids hanging up before the read
+SHOW, MINI, CLOSE_ALL, ACK = b"show", b"mini", b"closeall", b"ok"  # l'accusé de réception évite de raccrocher avant la lecture / the ack avoids hanging up before the read
 MAX_MESSAGE = 16  # octets lus au plus : rien d'autre n'est attendu / bytes read at most: nothing else is expected
 TIMEOUT_MS = 1500
 
@@ -75,6 +75,7 @@ class SingleInstance(QObject):
     """
 
     activated = Signal(bool)  # True : le mode mini est demandé / True: mini mode is requested
+    close_all_requested = Signal()  # raccourci « Tout fermer » / the "Close all" shortcut
 
     def __init__(self, name: str | None = None, parent: QObject | None = None):
         super().__init__(parent)
@@ -82,10 +83,10 @@ class SingleInstance(QObject):
         self.server: QLocalServer | None = None
         self._buffers: dict[QLocalSocket, bytes] = {}
 
-    def notify_running(self, mini: bool = False) -> bool:
-        """Réveille l'instance déjà lancée ; False s'il n'y en a pas.
+    def notify_running(self, mini: bool = False, close_all: bool = False) -> bool:
+        """Réveille l'instance déjà lancée (ou lui demande de tout fermer) ; False s'il n'y en a pas.
 
-        Wakes the instance already running; False when there is none.
+        Wakes the instance already running (or asks it to close everything); False when there is none.
         Une connexion réussie prouve qu'elle tourne : ce lancement s'arrête même si elle tarde à lire le message,
         plutôt que d'ouvrir une seconde copie.
         A successful connection proves it runs: this launch stops even if it is slow to read the message, rather
@@ -104,7 +105,7 @@ class SingleInstance(QObject):
                 winproc.allow_set_foreground()
             except (AttributeError, OSError):
                 pass
-        socket.write(MINI if mini else SHOW)
+        socket.write(CLOSE_ALL if close_all else MINI if mini else SHOW)
         socket.waitForBytesWritten(TIMEOUT_MS)
         socket.waitForReadyRead(TIMEOUT_MS)  # « ok » : message lu, on peut raccrocher / "ok": message read, we may hang up
         socket.disconnectFromServer()
@@ -167,12 +168,15 @@ class SingleInstance(QObject):
     def _read(self, socket: QLocalSocket) -> None:
         data = self._buffers.get(socket, b"") + bytes(socket.read(MAX_MESSAGE))
         self._buffers[socket] = data[:MAX_MESSAGE]
-        if data in (SHOW, MINI):
+        if data in (SHOW, MINI, CLOSE_ALL):
             self._buffers.pop(socket, None)
             socket.write(ACK)
             socket.flush()
             socket.disconnectFromServer()  # après l'envoi de l'accusé / after the ack is sent
-            self.activated.emit(data == MINI)
+            if data == CLOSE_ALL:
+                self.close_all_requested.emit()
+            else:
+                self.activated.emit(data == MINI)
 
     def _finish(self, socket: QLocalSocket) -> None:
         if socket in self._buffers:  # message incomplet : ignoré / incomplete message: ignored
